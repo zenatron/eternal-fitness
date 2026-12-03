@@ -1,4 +1,5 @@
 import {NextRequest} from 'next/server';
+import { ADHOC_TEMPLATE_ID } from '@/lib/adhoc';
 import { getUserId } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { workoutSessions, userStats } from '@/lib/db/schema';
@@ -134,7 +135,8 @@ export async function POST(request: NextRequest) {
         .insert(workoutSessions)
         .values({
           userId,
-          workoutTemplateId: activeSessionData.templateId,
+          // Ad-hoc workouts have no saved template to point at.
+          workoutTemplateId: activeSessionData.templateId === ADHOC_TEMPLATE_ID ? null : activeSessionData.templateId,
           completedAt: completionTime,
           duration: sessionDuration,
           notes: notes || activeSessionData.sessionNotes,

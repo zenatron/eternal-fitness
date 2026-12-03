@@ -1,0 +1,418 @@
+import SwiftUI
+
+struct TodayView: View {
+    @Environment(AppModel.self) private var model
+    let openWorkout: () -> Void
+
+    @State private var dashboard: Dashboard?
+    @State private var error: Error?
+    @State private var selectedRegion: BodyRegion?
+    @State private var showProfile = false
+    @State private var starting: String?
+    @State private var startError: String?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    heatCard
+                    if model.workout.active == nil { suggestionCard.cardScroll() }
+                    if let dashboard {
+                        streakCard(dashboard).cardScroll()
+                        levelCard(dashboard).cardScroll()
+                        if let upcoming = dashboard.upcomingWorkouts, !upcoming.isEmpty { scheduledCard(upcoming).cardScroll() }
+                        recentCard(dashboard).cardScroll()
+                    } else if let error {
+                        LoadFailed(error: error, retry: load)
+                    } else {
+                        ProgressView().padding(40)
+                    }
+                }
+                .padding(.horizontal)
+                .padding(.bottom, 24)
+                .frame(maxWidth: 720)
+                .frame(maxWidth: .infinity)
+            }
+            .background(Theme.background)
+            .navigationTitle("Today")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showProfile = true } label: {
+                        Image(systemName: "person.crop.circle")
+                    }
+                    .accessibilityLabel("Profile and settings")
+                }
+            }
+            .refreshable { await load(); await model.loadRecovery(); await model.loadTemplates() }
+            .task(id: model.historyRevision) { await load() }
+            .sheet(isPresented: $showProfile) { ProfileView() }
+            .navigationDestination(for: SessionSummary.self) { SessionDetailView(sessionId: $0.id) }
+            .navigationDestination(for: String.self) { SessionDetailView(sessionId: $0) }
+            .alert("Couldn't start", isPresented: Binding(get: { startError != nil }, set: { if !$0 { startError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: { Text(startError ?? "") }
+        }
+    }
+
+    private func load() async {
+        if dashboard == nil { dashboard = model.api.cached("api/dashboard") }
+        do {
+            dashboard = try await model.api.get("api/dashboard")
+            error = nil
+        } catch {
+            if dashboard == nil { self.error = error }
+        }
+    }
+
+    // MARK: Heat
+
+    private var heatCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(heatHeadline)
+                        .font(.title3.weight(.semibold))
+                    Text(heatDetail)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                BodyHeatMap(recovery: model.recovery, selected: selectedRegion) { region in
+                    withAnimation(.snappy) { selectedRegion = selectedRegion == region ? nil : region }
+                }
+                .frame(maxHeight: 300)
+                if let region = selectedRegion, let r = model.recovery[region] {
+                    regionDetail(r)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                } else {
+                    HeatLegend()
+                }
+            }
+        }
+    }
+
+    private var hotRegions: [RegionRecovery] {
+        model.recovery.values.filter { $0.freshness < 0.45 }.sorted { $0.freshness < $1.freshness }
+    }
+
+    private var warmRegions: [RegionRecovery] {
+        model.recovery.values.filter { $0.freshness < 0.9 && $0.hoursSinceTrained != nil }.sorted { $0.freshness < $1.freshness }
+    }
+
+    private var heatHeadline: String {
+        if model.recovery.isEmpty { return "Recovery" }
+        let hot = hotRegions
+        if hot.isEmpty {
+            // Still glowing on the map, just not enough to steer around: say so, don't claim it's cold.
+            let warm = warmRegions
+            if !warm.isEmpty { return "\(listJoin(warm.prefix(2).map(\.region.label))) still warm" }
+            return "Everything's cooled off"
+        }
+        return "\(listJoin(hot.prefix(2).map(\.region.label))) still hot"
+    }
+
+    private var heatDetail: String {
+        if model.recovery.isEmpty { return "Log a workout and the muscles it worked will show here as they recover." }
+        if hotRegions.isEmpty {
+            return warmRegions.isEmpty
+                ? "Nothing trained recently is still recovering. Any session is fair game."
+                : "Nearly recovered. Any session is fair game, including those muscles."
+        }
+        let cold = model.recovery.values.filter { $0.freshness >= 0.9 && $0.hoursSinceTrained != nil }
+            .sorted { $0.freshness > $1.freshness }.prefix(2).map(\.region.label)
+        return cold.isEmpty ? "Give them another day, or train around them." : "\(listJoin(cold)) are ready to go."
+    }
+
+    private func regionDetail(_ r: RegionRecovery) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(r.region.label).font(.headline)
+                Text(r.hoursSinceTrained.map { "Trained \(Self.hoursText($0)) ago" } ?? "Not trained in the last two weeks")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 2) {
+                Text("\(Int((r.freshness * 100).rounded()))%")
+                    .font(.figure(.title2)).monospacedDigit()
+                Text(r.status.label).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    static func hoursText(_ h: Double) -> String {
+        h < 1 ? "under an hour" : h < 48 ? "\(Int(h.rounded())) h" : "\(Int((h / 24).rounded())) days"
+    }
+
+    /// "Chest and triceps": sentence case, so only the first muscle keeps its capital.
+    private func listJoin(_ items: [String]) -> String {
+        items.enumerated().map { $0.offset == 0 ? $0.element : $0.element.lowercased() }.formatted(.list(type: .and))
+    }
+
+    // MARK: Suggestion
+
+    @ViewBuilder
+    private var suggestionCard: some View {
+        if let best = model.suggestions.first {
+            Card {
+                VStack(alignment: .leading, spacing: 12) {
+                    SectionLabel("Best fit today")
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(best.template.name).font(.title3.weight(.semibold))
+                            Text("\(Format.count(best.template.exerciseCount, "exercise")) · \(Format.count(best.template.setCount, "set")) · about \(Int(best.template.estimatedDuration)) min")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text("\(Int((best.score * 100).rounded()))%")
+                            .font(.figure(.title2)).monospacedDigit()
+                            .accessibilityLabel("\(Int((best.score * 100).rounded())) percent recovered")
+                    }
+                    if !best.tired.isEmpty {
+                        Label("\(listJoin(best.tired.map(\.label))) still recovering", systemImage: "thermometer.high")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Button {
+                        Task { await start(best.template) }
+                    } label: {
+                        Text(starting == best.template.id ? "Starting…" : "Start \(best.template.name)")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .foregroundStyle(model.accent.onAccent)
+                    .controlSize(.large)
+                    .disabled(starting != nil)
+                    HStack(alignment: .firstTextBaseline) {
+                        if model.suggestions.count > 1 {
+                            Text("Then: " + model.suggestions.dropFirst().prefix(2).map { "\($0.template.name) (\(Int(($0.score * 100).rounded()))%)" }.joined(separator: ", "))
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 8)
+                        Button("Start empty") { Task { await startEmpty() } }
+                            .font(.footnote.weight(.semibold))
+                            .disabled(starting != nil)
+                            .accessibilityHint("Start a workout with no plan and add exercises as you go")
+                    }
+                }
+            }
+        } else {
+            // No workouts saved yet: don't make building one the price of training today.
+            Card {
+                VStack(alignment: .leading, spacing: 12) {
+                    SectionLabel("Nothing planned")
+                    Text("Just start lifting").font(.title3.weight(.semibold))
+                    Text("Add exercises as you go. Keep it as a workout afterwards if it was a good one.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    Button {
+                        Task { await startEmpty() }
+                    } label: {
+                        Text(starting == WorkoutController.adhocTemplateId ? "Starting…" : "Start empty workout")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .foregroundStyle(model.accent.onAccent)
+                    .controlSize(.large)
+                    .disabled(starting != nil)
+                }
+            }
+        }
+    }
+
+    private func startEmpty() async {
+        starting = WorkoutController.adhocTemplateId
+        defer { starting = nil }
+        do {
+            try await model.workout.startEmpty()
+            openWorkout()
+        } catch {
+            startError = error.localizedDescription
+        }
+    }
+
+    private func start(_ template: WorkoutTemplate) async {
+        starting = template.id
+        defer { starting = nil }
+        do {
+            try await model.workout.start(template)
+            openWorkout()
+        } catch {
+            startError = error.localizedDescription
+        }
+    }
+
+    // MARK: Streak, level, lists
+
+    private func streakCard(_ d: Dashboard) -> some View {
+        Card {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .firstTextBaseline) {
+                    StreakFigure(streak: d.streak)
+                    Figure(value: "\(d.progress.workoutsCompleted)", label: "this month")
+                    Figure(value: "\(d.progress.personalRecords)", label: "records")
+                }
+                ActivityStrip(days: d.activityData, accent: model.accent.color)
+            }
+        }
+    }
+
+    private func levelCard(_ d: Dashboard) -> some View {
+        Card {
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Level \(d.level)").font(.figure(.title2))
+                    Text(Levels.title(for: d.level)).font(.caption).foregroundStyle(.secondary)
+                }
+                VStack(alignment: .trailing, spacing: 6) {
+                    EmberBar(value: Levels.progress(points: d.totalPoints), color: model.accent.color)
+                    Text("\(Levels.xp(forLevel: d.level + 1) - d.totalPoints) XP to level \(d.level + 1)")
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func scheduledCard(_ sessions: [SessionSummary]) -> some View {
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                SectionLabel("Scheduled")
+                ForEach(sessions) { s in
+                    HStack {
+                        Text(s.title).font(.body.weight(.medium))
+                        Spacer()
+                        Text(s.scheduledAt.map { $0.formatted(.dateTime.weekday().month().day().hour().minute()) } ?? "")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    private func recentCard(_ d: Dashboard) -> some View {
+        Card(padding: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                SectionLabel("Recent workouts")
+                    .padding([.horizontal, .top], 16)
+                    .padding(.bottom, 6)
+                if d.recentActivity.isEmpty {
+                    Text("Nothing logged yet. Your first finished workout lands here.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .padding(16)
+                }
+                ForEach(Array(d.recentActivity.enumerated()), id: \.element.id) { index, item in
+                    if index > 0 { Divider().padding(.leading, 16) }
+                    NavigationLink(value: item.id) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title).font(.body.weight(.medium)).foregroundStyle(.primary)
+                                Text(Format.relative(item.completedAt)).font(.footnote).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if let v = item.volumeLabel { Text(v).font(.subheadline).foregroundStyle(.secondary).monospacedDigit() }
+                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.bottom, 4)
+        }
+    }
+}
+
+/// The last 30 days as a row of marks; trained days are filled.
+struct ActivityStrip: View {
+    let days: [Dashboard.ActivityDay]
+    let accent: Color
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 3) {
+            ForEach(days, id: \.date) { day in
+                let today = day.date == days.last?.date
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .fill(day.completed ? AnyShapeStyle(accent) : AnyShapeStyle(.quaternary))
+                    .overlay {
+                        // Today is outlined, so an empty last slot reads as "not yet", not "missed".
+                        if today && !day.completed {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous).strokeBorder(accent, lineWidth: 1.5)
+                        }
+                    }
+                    .frame(height: today ? 28 : 22)
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Last \(days.count) days")
+        .accessibilityValue("\(days.filter(\.completed).count) days trained")
+    }
+}
+
+/// The streak number with a live flame beside it: it breathes while the streak
+/// is alive and goes out (outline, grey) at zero.
+private struct StreakFigure: View {
+    let streak: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text("\(streak)")
+                    .font(.figure(.title)).monospacedDigit()
+                    .contentTransition(.numericText(value: Double(streak)))
+                Image(systemName: streak > 0 ? "flame.fill" : "flame")
+                    .font(.title3)
+                    .foregroundStyle(streak > 0 ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                    .symbolEffect(.breathe, isActive: streak > 0 && !reduceMotion)
+            }
+            Text("day streak").font(.caption).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(streak) day streak")
+    }
+}
+
+/// Level progress as a bar of hot metal: the filled part glows in the accent and
+/// fills from empty when the card first appears.
+struct EmberBar: View {
+    let value: Double
+    let color: Color
+    @State private var shown = 0.0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.quaternary)
+                Capsule()
+                    .fill(color)
+                    .frame(width: max(8, geo.size.width * min(max(shown, 0), 1)))
+                    .shadow(color: color.opacity(0.55), radius: 6)
+            }
+        }
+        .frame(height: 8)
+        .onAppear {
+            if reduceMotion { shown = value } else { withAnimation(.easeOut(duration: 0.9).delay(0.15)) { shown = value } }
+        }
+        .onChange(of: value) { _, v in withAnimation(.easeOut(duration: 0.6)) { shown = v } }
+        .accessibilityElement()
+        .accessibilityLabel("Level progress")
+        .accessibilityValue("\(Int((value * 100).rounded())) percent")
+    }
+}
+
+extension View {
+    /// Cards settle in as they scroll onto screen: a small lift and fade, nothing that moves content around.
+    func cardScroll() -> some View { modifier(CardScroll()) }
+}
+
+private struct CardScroll: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    func body(content: Content) -> some View {
+        content.scrollTransition(.interactive, axis: .vertical) { c, phase in
+            c.opacity(phase.isIdentity || reduceMotion ? 1 : 0.55)
+                .scaleEffect(phase.isIdentity || reduceMotion ? 1 : 0.96, anchor: phase.value < 0 ? .bottom : .top)
+        }
+    }
+}

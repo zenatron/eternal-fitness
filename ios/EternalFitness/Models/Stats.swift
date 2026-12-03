@@ -1,0 +1,265 @@
+import Foundation
+
+// Read-only payloads. Field names follow the server routes one-for-one.
+
+nonisolated struct Dashboard: Decodable, Sendable {
+    struct ActivityDay: Decodable, Hashable, Sendable { var date: String; var completed: Bool }
+    struct Activity: Decodable, Hashable, Identifiable, Sendable {
+        var id: String
+        var title: String
+        var completedAt: Date?
+        var volumeLabel: String?
+    }
+    struct WeightProgress: Decodable, Sendable {
+        var current: Double
+        var goal: Double
+        var unit: String
+        var startingWeight: Double?
+        var percentage: Double?
+        var remaining: Double
+        var direction: String
+        var reached: Bool
+    }
+    struct Progress: Decodable, Sendable {
+        var workoutsCompleted: Int
+        var personalRecords: Int
+        var weightProgress: WeightProgress
+    }
+    struct Volume: Decodable, Sendable { var amount: Double; var unit: String; var percentIncrease: Double? }
+    struct Stats: Decodable, Sendable {
+        var totalWorkouts: Int
+        var hoursTrained: Double
+        var totalExercises: Int
+        var activeWeeks: Int
+        var totalVolume: Volume
+    }
+
+    var activityData: [ActivityDay]
+    var streak: Int
+    var progress: Progress
+    var recentActivity: [Activity]
+    var upcomingWorkouts: [SessionSummary]?
+    var stats: Stats
+    var totalPoints: Int
+    var level: Int
+}
+
+nonisolated enum ProgressPeriod: String, CaseIterable, Identifiable, Sendable {
+    case week = "7d", month = "30d", quarter = "90d", year = "1y", all = "all"
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .week: "7D"; case .month: "30D"; case .quarter: "90D"; case .year: "1Y"; case .all: "All"
+        }
+    }
+}
+
+nonisolated struct ProgressReport: Decodable, Sendable {
+    struct Period: Decodable, Sendable { var label: String; var start: Date?; var end: Date?; var groupBy: String }
+    struct Metric: Decodable, Sendable { var value: Double; var change: Double; var isNew: Bool }
+    struct Summary: Decodable, Sendable {
+        var workouts: Metric
+        var volume: Metric
+        var hours: Metric
+        var distance: Metric
+        var sets: Metric
+    }
+    struct Bucket: Decodable, Hashable, Identifiable, Sendable {
+        var date: String
+        var workouts: Int
+        var volume: Double
+        var hours: Double
+        var distance: Double
+        var id: String { date }
+    }
+    struct TopExercise: Decodable, Hashable, Identifiable, Sendable {
+        var name: String; var volume: Double; var sets: Int; var sessions: Int
+        var id: String { name }
+    }
+    var period: Period
+    var summary: Summary
+    var frequency: [Bucket]
+    var topExercises: [TopExercise]
+}
+
+nonisolated enum InsightsPeriod: String, CaseIterable, Identifiable, Sendable {
+    case quarter = "90d", half = "180d", year = "1y", all = "all"
+    var id: String { rawValue }
+    var label: String {
+        switch self { case .quarter: "3M"; case .half: "6M"; case .year: "1Y"; case .all: "All" }
+    }
+}
+
+nonisolated struct StrengthInsights: Decodable, Sendable {
+    struct Point: Decodable, Hashable, Sendable { var day: String; var e1rm: Double; var weight: Double; var reps: Int }
+    struct ExerciseTrend: Decodable, Hashable, Identifiable, Sendable {
+        var key: String
+        var name: String
+        var region: String?
+        var points: [Point]
+        var start: Double
+        var current: Double
+        var best: Double
+        var bestDay: String
+        var change: Double?
+        var perWeek: Double?
+        var status: String
+        var sessions: Int
+        var lastDay: String
+        var daysSinceBest: Int?
+        var stalled: Bool?
+        var id: String { key }
+    }
+    struct WeekValue: Decodable, Hashable, Sendable { var week: String; var value: Double? }
+    struct RegionTrend: Decodable, Hashable, Identifiable, Sendable {
+        var region: String
+        var label: String
+        var index: [WeekValue]
+        var change: Double?
+        var exercises: [String]
+        var weeklySets: [WeekValue]
+        var recentSetsPerWeek: Double
+        var id: String { region }
+    }
+    var period: String
+    var weeks: [String]
+    var exercises: [ExerciseTrend]
+    var regions: [RegionTrend]
+}
+
+nonisolated struct RecordList: Decodable, Sendable {
+    struct Record: Decodable, Hashable, Identifiable, Sendable {
+        var exerciseKey: String
+        var exerciseName: String
+        var type: String
+        var value: Double
+        var achievedAt: Date?
+        var id: String { "\(exerciseKey)|\(type)" }
+    }
+    var records: [Record]
+    var total: Int?
+}
+
+nonisolated struct Leaderboard: Decodable, Sendable {
+    struct Entry: Decodable, Hashable, Identifiable, Sendable {
+        var rank: Int
+        var userId: String
+        var name: String?
+        var points: Int
+        var level: Int
+        var totalWorkouts: Int
+        var isCurrentUser: Bool
+        var id: String { userId }
+    }
+    var leaderboard: [Entry]
+    var currentUserRank: Int?
+}
+
+nonisolated struct Profile: Decodable, Sendable {
+    var id: String
+    var email: String
+    var name: String?
+    var age: Int?
+    var gender: String?
+    var height: Double?
+    var weight: Double?
+    var useMetric: Bool
+    var accentTheme: String?
+    var timeZone: String?
+    var weightGoal: Double?
+    var startingWeight: Double?
+    var points: Int
+    var createdAt: Date?
+    var image: String?
+    var avatarUrl: String?
+    var workoutsCompleted: Int?
+}
+
+nonisolated struct AchievementsPayload: Decodable, Sendable {
+    struct Achievement: Decodable, Hashable, Identifiable, Sendable {
+        var id: String
+        var category: String
+        var name: String
+        var description: String
+        var imperialDescription: String?
+        var tier: String
+        var requirement: Double
+        var icon: String?
+        var points: Int
+        var isUnlocked: Bool
+        var progress: Double?
+        var progressPercentage: Double?
+    }
+    var achievements: [String: [Achievement]]
+    var unlockedCount: Int
+    var totalCount: Int
+}
+
+nonisolated struct ExerciseHistory: Decodable, Sendable {
+    struct PR: Decodable, Sendable {
+        var value: Double
+        var reps: Int?
+        var weight: Double?
+        var sets: Int?
+        var achievedAt: Date?
+    }
+    struct Records: Decodable, Sendable {
+        var maxWeight: PR?
+        var maxVolume: PR?
+        var maxOneRepMax: PR?
+    }
+    struct BestSet: Decodable, Hashable, Sendable { var weight: Double; var reps: Int }
+    struct Point: Decodable, Hashable, Identifiable, Sendable {
+        var sessionId: String
+        var performedAt: Date
+        var oneRepMax: Double?
+        var bestSet: BestSet?
+        var heaviest: Double
+        var volume: Double
+        var sets: Int
+        var totalReps: Int
+        var duration: Double?
+        var distance: Double?
+        var id: String { sessionId }
+    }
+    var exerciseKey: String
+    var name: String
+    var muscles: [String]
+    var equipment: [String]
+    var exerciseType: String
+    var personalRecords: Records?
+    var history: [Point]
+}
+
+nonisolated struct LastPerformance: Decodable, Hashable, Sendable {
+    struct SetValue: Decodable, Hashable, Sendable { var reps: Int?; var weight: Double?; var duration: Double?; var distance: Double? }
+    var exerciseKey: String
+    var performedAt: Date?
+    var sets: [SetValue]
+    var bestWeight: Double?
+}
+
+nonisolated struct LastPerformancePayload: Decodable, Sendable {
+    var performances: [String: LastPerformance]
+}
+
+nonisolated struct RecoveryPayload: Decodable, Sendable {
+    struct Event: Decodable, Sendable { var sessionId: String; var at: Date; var load: [String: Double] }
+    var events: [Event]
+}
+
+nonisolated struct LibraryExercise: Decodable, Hashable, Identifiable, Sendable {
+    var key: String
+    var name: String
+    var muscles: [String]
+    var equipment: [String]
+    var perSide: Bool
+    var exerciseType: String
+    var barbell: Bool
+    var defaultBar: String
+    var regions: [String: Double]
+    var id: String { key }
+    var isCardio: Bool { exerciseType == "cardio" }
+}
+
+nonisolated struct LibraryPayload: Decodable, Sendable { var exercises: [LibraryExercise] }
