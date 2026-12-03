@@ -355,11 +355,11 @@
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					75F4CB9FDA93786EE7FC54FF = {
-						DevelopmentTeam = "";
+						DevelopmentTeam = 9SQM8226ZH;
 						ProvisioningStyle = Automatic;
 					};
 					9266ADC17BC68A36D76E83C8 = {
-						DevelopmentTeam = "";
+						DevelopmentTeam = 9SQM8226ZH;
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -494,7 +494,7 @@
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = dwarf;
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = 9SQM8226ZH;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
@@ -581,7 +581,7 @@
 				COPY_PHASE_STRIP = NO;
 				CURRENT_PROJECT_VERSION = 1;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				DEVELOPMENT_TEAM = "";
+				DEVELOPMENT_TEAM = 9SQM8226ZH;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				GCC_C_LANGUAGE_STANDARD = gnu11;
@@ -616,6 +616,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = EternalFitness/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Eternal;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "Eternal reads nothing from Health. This permission is only requested alongside saving workouts.";
 				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "Eternal saves each workout you finish to Health, with its duration, so it counts toward your activity.";
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
@@ -660,6 +661,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = EternalFitness/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Eternal;
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSHealthShareUsageDescription = "Eternal reads nothing from Health. This permission is only requested alongside saving workouts.";
 				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "Eternal saves each workout you finish to Health, with its duration, so it counts toward your activity.";
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
