@@ -53,7 +53,7 @@ struct ProfileView: View {
                                     Text(theme.blurb).font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                if model.accent == theme { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                                if model.accent == theme { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.tint) }
                             }
                             .contentShape(.rect)
                         }

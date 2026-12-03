@@ -21,7 +21,7 @@ struct CrewView: View {
                         Section {
                             HStack(alignment: .firstTextBaseline) {
                                 Figure(value: "#\(me.rank)", label: "your rank")
-                                Figure(value: "\(me.level)", label: "level · " + Levels.title(for: me.level).lowercased())
+                                Figure(value: "\(me.level)", label: "level · " + Levels.title(for: me.level))
                                 Figure(value: Format.compact(Double(me.points)), label: "XP")
                             }
                             .listRowBackground(Color.clear)
@@ -170,8 +170,10 @@ private struct Podium: View {
                         UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12, style: .continuous)
                             .fill(metal).frame(height: 4)
                     }
+                // Metal on its own tint is about 2:1; pulled toward the label colour it
+                // still reads as gold, silver, bronze and clears 3:1 in both appearances.
                 Text("\(e.rank)")
-                    .font(.figure(.largeTitle)).foregroundStyle(metal)
+                    .font(.figure(.largeTitle)).foregroundStyle(metal.mix(with: Color(.label), by: 0.4))
                     .padding(.top, 10)
             }
             .frame(height: raised ? height : 8)

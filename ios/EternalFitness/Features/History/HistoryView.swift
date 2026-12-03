@@ -113,17 +113,12 @@ private struct MonthHeader: View {
     var body: some View {
         let volume = items.reduce(0) { $0 + $1.totalVolume }
         let name = Text(title).font(.title3.weight(.bold)).foregroundStyle(Color(.label))
+        // The label colour itself: inside a list header `.secondary` washes out to near-invisible.
         let detail = Text(Format.count(items.count, "workout") + (volume > 0 ? " · " + Format.volume(volume, metric: metric) : ""))
-            .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
-        // Side by side when it fits on one line; stacked at large text sizes.
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .lastTextBaseline) {
-                name.lineLimit(1)
-                Spacer(minLength: 12)
-                detail.lineLimit(1)
-            }
-            VStack(alignment: .leading, spacing: 2) { name; detail }
-        }
+            .font(.subheadline).foregroundStyle(Color(.secondaryLabel)).monospacedDigit()
+        // Always stacked: side by side only some months fit, and a header that
+        // changes shape from one month to the next reads as a mistake.
+        VStack(alignment: .leading, spacing: 2) { name; detail }
         .textCase(nil)
         .padding(.top, 8)
         .accessibilityElement(children: .combine)

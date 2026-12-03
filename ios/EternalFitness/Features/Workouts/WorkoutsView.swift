@@ -204,7 +204,7 @@ struct MuscleStrip: View {
             }
             .frame(height: 6)
             Text(parts.prefix(3).map(\.region.label).joined(separator: " · "))
-                .font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
         .accessibilityElement()
         .accessibilityLabel("Works " + parts.prefix(4).map { r in

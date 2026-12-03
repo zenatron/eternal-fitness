@@ -41,7 +41,7 @@ private struct BodyFigure: View {
             .aspectRatio(0.5, contentMode: .fit)
             Text(view == .front ? "Front" : "Back")
                 .font(.caption2.weight(.medium))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity)
