@@ -21,6 +21,7 @@
 		37ED5670F49E5073C200E2B0 /* EternalFitnessWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A3957FC141BF06FB5FD31634 /* EternalFitnessWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		43510D2D6E51105DC01417AF /* Domain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FF09FE6EDF0C73FC0E9B871 /* Domain.swift */; };
 		508227A387B0C5ADE2E15678 /* TodayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58BB5B14F7F81BB58C6C0B25 /* TodayView.swift */; };
+		51A6945AFDBFE4188ADB16DB /* HealthSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E75718435FBCB68F801A4E2 /* HealthSync.swift */; };
 		5A9C58BE2D04E3224FD8212D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 027C4E92908B689B8415F613 /* Assets.xcassets */; };
 		6E4557008DBFDFB8D49C75A5 /* BodyHeatMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D53F5874B14EB44F0C13327 /* BodyHeatMap.swift */; };
 		70DF0D192DC67FDA07B58032 /* WorkoutsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B656143E9F04B13D1941029 /* WorkoutsView.swift */; };
@@ -74,6 +75,7 @@
 /* Begin PBXFileReference section */
 		027C4E92908B689B8415F613 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		0B656143E9F04B13D1941029 /* WorkoutsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutsView.swift; sourceTree = "<group>"; };
+		0E75718435FBCB68F801A4E2 /* HealthSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthSync.swift; sourceTree = "<group>"; };
 		1103146491D2B5954CB52558 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
 		1B0F821FD42940B17C37BAFA /* ProgressScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressScreen.swift; sourceTree = "<group>"; };
 		1BF17ECA7BADE5A736E0E5EF /* ExerciseDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExerciseDetailView.swift; sourceTree = "<group>"; };
@@ -201,6 +203,7 @@
 				FEE6EE18D7CC662F38C9C827 /* AppModel.swift */,
 				B78F659B5114C9921D650A18 /* Format.swift */,
 				C9C8E86DE0FB34B7BCC156BE /* Haptics.swift */,
+				0E75718435FBCB68F801A4E2 /* HealthSync.swift */,
 				C110C6839BEFED44F0E6FF6F /* JSONValue.swift */,
 				1103146491D2B5954CB52558 /* Keychain.swift */,
 				FBBAB6489680CBF2E3C10E1F /* ResponseCache.swift */,
@@ -422,6 +425,7 @@
 				7DF21CE477CA093BAF4E96E3 /* FinishSheet.swift in Sources */,
 				ACE5340E4B9299A7FE30F97B /* Format.swift in Sources */,
 				00A5D394C1E2280E35E340ED /* Haptics.swift in Sources */,
+				51A6945AFDBFE4188ADB16DB /* HealthSync.swift in Sources */,
 				C16325986BC224F0736EE329 /* HistoryView.swift in Sources */,
 				E7AF7AAACF7F6331278E27FA /* JSONValue.swift in Sources */,
 				358A67DD437FD2017A57E708 /* Keychain.swift in Sources */,
@@ -617,8 +621,8 @@
 				INFOPLIST_FILE = EternalFitness/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Eternal;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
-				INFOPLIST_KEY_NSHealthShareUsageDescription = "Eternal reads nothing from Health. This permission is only requested alongside saving workouts.";
-				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "Eternal saves each workout you finish to Health, with its duration, so it counts toward your activity.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "Eternal reads your weight and height to keep your profile current, and shows workouts from other apps alongside your lifting.";
+				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "Eternal saves each workout you finish to Health, with its time and any cardio distance, so it counts toward your activity.";
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -662,8 +666,8 @@
 				INFOPLIST_FILE = EternalFitness/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Eternal;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
-				INFOPLIST_KEY_NSHealthShareUsageDescription = "Eternal reads nothing from Health. This permission is only requested alongside saving workouts.";
-				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "Eternal saves each workout you finish to Health, with its duration, so it counts toward your activity.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "Eternal reads your weight and height to keep your profile current, and shows workouts from other apps alongside your lifting.";
+				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "Eternal saves each workout you finish to Health, with its time and any cardio distance, so it counts toward your activity.";
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";

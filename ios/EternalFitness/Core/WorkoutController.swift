@@ -28,6 +28,9 @@ final class WorkoutController {
         var workoutName: String
         var startedAt: Date
         var snapshot: ActiveSession
+        /// What to save to Apple Health once the server has the session.
+        /// Optional so completions queued by older builds still load.
+        var health: HealthWorkoutDraft?
     }
 
     enum SyncState: Equatable { case synced, saving, offline, conflict }
@@ -44,6 +47,9 @@ final class WorkoutController {
     private var dirty = false
     private var syncTask: Task<Void, Never>?
     private let liveActivity = LiveActivityController()
+    /// Resolves an exercise key against the library; set by AppModel. Used to
+    /// tell cardio from strength for Apple Health.
+    var exerciseLookup: (String) -> LibraryExercise? = { _ in nil }
 
     init(api: APIClient) {
         self.api = api
@@ -60,6 +66,7 @@ final class WorkoutController {
     /// one finished or discarded elsewhere, and flushes anything queued.
     func reconcile() async {
         await flushPending()
+        await HealthSync.shared.flush()
         do {
             let envelope: ActiveSessionEnvelope = try await api.get("api/session/active")
             let remote = envelope.activeSession.map(Self.normalised)
@@ -160,14 +167,18 @@ final class WorkoutController {
         session.sessionNotes = notes
         setActive(session, dirty: true)
         let started = session.startedAt ?? .now
+        let duration = Int(elapsed(of: session).rounded())
+        let completedAt = Date.now
         let pending = PendingCompletion(
             idempotencyKey: "complete:\(session.templateId):\(Int(started.timeIntervalSince1970 * 1000))",
-            duration: Int(elapsed(of: session).rounded()),
+            duration: duration,
             notes: notes,
-            completedAt: .now,
+            completedAt: completedAt,
             workoutName: session.templateName,
             startedAt: started,
-            snapshot: session
+            snapshot: session,
+            health: HealthWorkoutDraft.make(name: session.templateName, start: started, end: completedAt,
+                                            activeSeconds: duration, session: session, lookup: exerciseLookup)
         )
         pendingCompletion = pending
         Storage.save(pending, to: Storage.pendingFile)
@@ -193,7 +204,14 @@ final class WorkoutController {
                 headers: ["Idempotency-Key": pending.idempotencyKey])
             pendingCompletion = nil
             Storage.remove(Storage.pendingFile)
-            await HealthExporter.shared.save(name: pending.workoutName, start: pending.startedAt, end: pending.completedAt, activeSeconds: pending.duration)
+            // A replay of a completion already sent carries the same session id,
+            // so Health still gets exactly one workout.
+            if let id = result.session?.id {
+                let draft = pending.health ?? HealthWorkoutDraft.make(
+                    name: pending.workoutName, start: pending.startedAt, end: pending.completedAt,
+                    activeSeconds: pending.duration, session: pending.snapshot, lookup: exerciseLookup)
+                await HealthSync.shared.record(sessionId: id, draft: draft)
+            }
             return result
         } catch APIError.server(let status, _) where status == 409 || status == 404 {
             // Already completed elsewhere, or the session is gone: nothing left to send.

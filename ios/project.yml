@@ -33,8 +33,8 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
-        INFOPLIST_KEY_NSHealthShareUsageDescription: Eternal reads nothing from Health. This permission is only requested alongside saving workouts.
-        INFOPLIST_KEY_NSHealthUpdateUsageDescription: Eternal saves each workout you finish to Health, with its duration, so it counts toward your activity.
+        INFOPLIST_KEY_NSHealthShareUsageDescription: Eternal reads your weight and height to keep your profile current, and shows workouts from other apps alongside your lifting.
+        INFOPLIST_KEY_NSHealthUpdateUsageDescription: Eternal saves each workout you finish to Health, with its time and any cardio distance, so it counts toward your activity.
         INFOPLIST_KEY_NSSupportsLiveActivities: YES
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
     dependencies:

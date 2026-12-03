@@ -34,6 +34,7 @@ final class AppModel {
         workout = WorkoutController(api: api)
         // Lock Screen and Dynamic Island buttons run here, in the app's process.
         let w = workout
+        w.exerciseLookup = { [weak self] key in self?.exercise(key) }
         WorkoutIntentBridge.completeNextSet = { await w.completeNextSet() }
         WorkoutIntentBridge.skipRest = { w.skipRest() }
         WorkoutIntentBridge.addRest = { w.adjustRest(by: $0) }

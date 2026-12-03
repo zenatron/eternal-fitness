@@ -4,7 +4,9 @@ struct ProfileView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var editing = false
-    @State private var healthOn = HealthExporter.shared.isEnabled
+    @State private var health = HealthSync.shared
+    @State private var connecting = false
+    @State private var savingBody = false
     @State private var confirmSignOut = false
     @State private var exportURL: URL?
     @State private var exporting = false
@@ -25,10 +27,24 @@ struct ProfileView: View {
                         }
                         Button("Edit profile") { editing = true }
                     }
-                    Section("Body") {
+                    Section {
                         LabeledContent("Weight", value: p.weight.map { Format.weight($0, metric: p.useMetric) } ?? "—")
+                        if let offer = health.weightOffer(profile: p) {
+                            HealthOfferRow(text: "Health has \(Format.weight(offer, metric: p.useMetric)) \(health.weight.map { when($0.date) } ?? "")",
+                                           busy: savingBody,
+                                           accept: { Task { await saveBody(p, weight: offer); health.markWeightSeen() } },
+                                           dismiss: { health.markWeightSeen() })
+                        }
                         LabeledContent("Goal", value: p.weightGoal.map { Format.weight($0, metric: p.useMetric) } ?? "—")
                         LabeledContent("Height", value: p.height.map { height($0, metric: p.useMetric) } ?? "—")
+                        if let offer = health.heightOffer(profile: p) {
+                            HealthOfferRow(text: "Health has \(height(offer, metric: p.useMetric))",
+                                           busy: savingBody,
+                                           accept: { Task { await saveBody(p, height: offer); health.markHeightSeen() } },
+                                           dismiss: { health.markHeightSeen() })
+                        }
+                    } header: {
+                        Text("Body").foregroundStyle(Color(.label))
                     }
                 }
 
@@ -67,18 +83,7 @@ struct ProfileView: View {
                     Text("Follows you to the web app too.")
                 }
 
-                if HealthExporter.shared.isAvailable {
-                    Section {
-                        Toggle("Save workouts to Health", isOn: Binding(get: { healthOn }, set: { on in
-                            Task {
-                                if on { healthOn = await HealthExporter.shared.enable() }
-                                else { HealthExporter.shared.disable(); healthOn = false }
-                            }
-                        }))
-                    } footer: {
-                        Text("Each finished workout is added to Health as strength training, so it counts toward your Move and Exercise rings.")
-                    }
-                }
+                if health.isAvailable { healthSection }
 
                 Section("Your data") {
                     Button {
@@ -110,8 +115,67 @@ struct ProfileView: View {
             } message: {
                 Text(model.workout.active != nil ? "Your workout in progress stays on the server; sign back in to finish it." : "Your data stays on your server.")
             }
-            .task { await model.loadProfile() }
+            .task {
+                async let p: Void = model.loadProfile()
+                async let a: Void = health.refreshAccess()
+                async let h: Void = health.refresh()
+                _ = await (p, a, h)
+            }
         }
+    }
+
+    private var healthSection: some View {
+        Section {
+            Toggle(isOn: Binding(get: { health.isEnabled }, set: { on in
+                if on {
+                    connecting = true
+                    Task { await health.connect(); connecting = false }
+                } else {
+                    health.disconnect()
+                }
+            })) {
+                Text("Sync with Apple Health")
+            }
+            .disabled(connecting)
+            if health.isEnabled && health.needsReview {
+                Button("Allow reading weight and height") { Task { await health.connect() } }
+            }
+        } header: {
+            Text("Apple Health").foregroundStyle(Color(.label))
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Saves each finished workout to Health, with its time and cardio distance. Reads your weight and height, and shows workouts from other apps on Today.")
+                if health.isEnabled {
+                    if health.writeAccess == .denied {
+                        Text("Saving workouts is turned off. Turn on Workouts for Eternal in Settings › Health › Data Access & Devices.")
+                            .foregroundStyle(Color(.label))
+                    } else if health.weight == nil && health.height == nil {
+                        Text("No weight or height from Health yet. If you have some there, check that Eternal may read them in Settings › Health › Data Access & Devices.")
+                    }
+                } else {
+                    Text("Turning this off stops syncing. To remove Eternal's access entirely, use Settings › Health.")
+                }
+            }
+            .foregroundStyle(Color(.secondaryLabel))
+        }
+    }
+
+    /// The profile PUT replaces every field, so send the rest back unchanged.
+    private func saveBody(_ p: Profile, weight: Double? = nil, height: Double? = nil) async {
+        savingBody = true
+        defer { savingBody = false }
+        try? await model.api.sendIgnoringResult("PUT", "api/profile", body: ProfilePayload(
+            name: p.name ?? "", age: p.age, gender: p.gender, height: height ?? p.height, weight: weight ?? p.weight,
+            useMetric: p.useMetric, weightGoal: p.weightGoal))
+        Haptics.tick()
+        await model.loadProfile()
+    }
+
+    private func when(_ date: Date) -> String {
+        let cal = Calendar.current
+        if cal.isDateInToday(date) { return "from today" }
+        if cal.isDateInYesterday(date) { return "from yesterday" }
+        return "from \(Format.relative(date))"
     }
 
     private func height(_ value: Double, metric: Bool) -> String {
@@ -197,24 +261,48 @@ struct EditProfileView: View {
     private func save() async {
         saving = true
         defer { saving = false }
-        struct Payload: Encodable {
-            let name: String; let age: Int?; let gender: String?; let height: Double?; let weight: Double?
-            let useMetric: Bool; let weightGoal: Double?
-            func encode(to encoder: Encoder) throws {
-                // Explicit nulls clear a field; the server treats a missing key as "unchanged".
-                var c = encoder.container(keyedBy: CodingKeys.self)
-                try c.encode(name, forKey: .name); try c.encode(age, forKey: .age); try c.encode(gender, forKey: .gender)
-                try c.encode(height, forKey: .height); try c.encode(weight, forKey: .weight)
-                try c.encode(useMetric, forKey: .useMetric); try c.encode(weightGoal, forKey: .weightGoal)
-            }
-            enum CodingKeys: String, CodingKey { case name, age, gender, height, weight, useMetric, weightGoal }
-        }
         do {
-            try await model.api.sendIgnoringResult("PUT", "api/profile", body: Payload(
+            try await model.api.sendIgnoringResult("PUT", "api/profile", body: ProfilePayload(
                 name: name.trimmingCharacters(in: .whitespaces), age: age, gender: gender.isEmpty ? nil : gender,
                 height: height, weight: weight, useMetric: model.useMetric, weightGoal: goal))
             await model.loadProfile()
             dismiss()
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+/// Body of the profile PUT. Explicit nulls clear a field; the server treats a
+/// missing key as "unchanged" only for useMetric, so send everything.
+struct ProfilePayload: Encodable {
+    let name: String; let age: Int?; let gender: String?; let height: Double?; let weight: Double?
+    let useMetric: Bool; let weightGoal: Double?
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name); try c.encode(age, forKey: .age); try c.encode(gender, forKey: .gender)
+        try c.encode(height, forKey: .height); try c.encode(weight, forKey: .weight)
+        try c.encode(useMetric, forKey: .useMetric); try c.encode(weightGoal, forKey: .weightGoal)
+    }
+    enum CodingKeys: String, CodingKey { case name, age, gender, height, weight, useMetric, weightGoal }
+}
+
+/// Health has a different value than the profile: offer it, never apply it unasked.
+private struct HealthOfferRow: View {
+    let text: String
+    let busy: Bool
+    let accept: () -> Void
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "heart.fill").foregroundStyle(.pink).font(.footnote)
+                .accessibilityHidden(true)
+            Text(text).font(.subheadline).foregroundStyle(Color(.secondaryLabel))
+            Spacer(minLength: 8)
+            Button("Not now", action: dismiss)
+                .buttonStyle(.borderless).foregroundStyle(Color(.secondaryLabel)).font(.subheadline)
+            Button(busy ? "Saving…" : "Use", action: accept)
+                .buttonStyle(.borderless).font(.subheadline.weight(.semibold))
+                .disabled(busy)
+        }
     }
 }

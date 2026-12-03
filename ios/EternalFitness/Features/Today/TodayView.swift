@@ -10,6 +10,7 @@ struct TodayView: View {
     @State private var showProfile = false
     @State private var starting: String?
     @State private var startError: String?
+    @State private var health = HealthSync.shared
 
     var body: some View {
         NavigationStack {
@@ -22,6 +23,7 @@ struct TodayView: View {
                         levelCard(dashboard).cardScroll()
                         if let upcoming = dashboard.upcomingWorkouts, !upcoming.isEmpty { scheduledCard(upcoming).cardScroll() }
                         recentCard(dashboard).cardScroll()
+                        if !health.externalWorkouts.isEmpty { healthCard.cardScroll() }
                     } else if let error {
                         LoadFailed(error: error, retry: load)
                     } else {
@@ -43,8 +45,8 @@ struct TodayView: View {
                     .accessibilityLabel("Profile and settings")
                 }
             }
-            .refreshable { await load(); await model.loadRecovery(); await model.loadTemplates() }
-            .task(id: model.historyRevision) { await load() }
+            .refreshable { await load(); await model.loadRecovery(); await model.loadTemplates(); await health.refresh() }
+            .task(id: model.historyRevision) { await load(); await health.refresh() }
             .sheet(isPresented: $showProfile) { ProfileView() }
             .navigationDestination(for: SessionSummary.self) { SessionDetailView(sessionId: $0.id) }
             .navigationDestination(for: String.self) { SessionDetailView(sessionId: $0) }
@@ -284,6 +286,44 @@ struct TodayView: View {
                     }
                 }
             }
+        }
+    }
+
+    /// Workouts other apps logged, read from Health. Read-only and kept apart
+    /// from Eternal's own: no chevron, no volume, the source named on each.
+    private var healthCard: some View {
+        Card(padding: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 6) {
+                    SectionLabel("Also in Apple Health")
+                    Image(systemName: "heart.fill").font(.caption).foregroundStyle(.pink).accessibilityHidden(true)
+                }
+                .padding([.horizontal, .top], 16)
+                .padding(.bottom, 6)
+                ForEach(Array(health.externalWorkouts.prefix(5).enumerated()), id: \.element.id) { index, w in
+                    if index > 0 { Divider().padding(.leading, 52) }
+                    HStack(spacing: 12) {
+                        Image(systemName: w.activity.symbol)
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 24)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(w.title).font(.body).foregroundStyle(.secondary)
+                            Text("\(Format.relative(w.end)) · \(w.source)").font(.footnote).foregroundStyle(.tertiary)
+                        }
+                        Spacer()
+                        Text([Format.duration(seconds: w.duration),
+                              w.distanceMeters.map { Format.distance(meters: $0, metric: model.useMetric) }]
+                            .compactMap { $0 }.joined(separator: " · "))
+                            .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .padding(.bottom, 4)
         }
     }
 
