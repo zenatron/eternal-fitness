@@ -385,52 +385,138 @@ struct SetGridRow: View {
 
             if cardio {
                 NumberCell(value: Binding(get: { set.duration / 60 }, set: { set.duration = max(0, $0) * 60 }),
-                           placeholder: "0", decimals: true, label: "Minutes", focus: focus)
+                           placeholder: "0", decimals: false, label: "Minutes",
+                           step: 1, fine: 1, range: 0...300, focus: focus)
                 NumberCell(value: Binding(get: { set.distance / (metric ? 1000 : 1609.344) },
                                           set: { set.distance = max(0, $0) * (metric ? 1000 : 1609.344) }),
-                           placeholder: "—", decimals: true, label: "Distance", focus: focus)
+                           placeholder: "—", decimals: true, label: metric ? "Kilometres" : "Miles",
+                           step: 0.5, fine: 0.1, range: 0...100, focus: focus)
             } else {
-                NumberCell(value: $set.weight, placeholder: "—", decimals: true, label: "Weight", focus: focus)
+                NumberCell(value: $set.weight, placeholder: "—", decimals: true, label: "Weight",
+                           step: metric ? 2.5 : 5, fine: metric ? 1.25 : 2.5, range: 0...(metric ? 500 : 1100), focus: focus)
                 NumberCell(value: Binding(get: { Double(set.reps) }, set: { set.reps = max(0, Int($0)) }),
-                           placeholder: "0", decimals: false, label: "Reps", focus: focus)
+                           placeholder: "0", decimals: false, label: "Reps",
+                           step: 1, fine: 1, range: 0...100, focus: focus)
             }
         }
     }
 }
 
-/// A number you type into directly, styled as a cell of the grid. Zero shows
-/// as the placeholder, so an unloaded bar or bodyweight set reads "—", not "0".
+/// One number in the grid, three ways to set it: − and + nudge it (hold to
+/// keep going), a tap types it, and a long press brings up a wheel like the
+/// Clock app's timer. Zero shows as the placeholder, so an unloaded bar or
+/// bodyweight set reads "—", not "0".
 struct NumberCell: View {
     @Binding var value: Double
     let placeholder: String
     let decimals: Bool
     let label: String
+    /// What − and + move it by.
+    let step: Double
+    /// The wheel's resolution, and what typed values snap to nothing: typing is exact.
+    let fine: Double
+    let range: ClosedRange<Double>
     var focus: FocusState<Bool>.Binding
+
     @State private var text = ""
+    @State private var typing = false
+    @State private var wheel = false
+    @State private var ups = 0
+    @State private var downs = 0
     @FocusState private var mine: Bool
 
     var body: some View {
-        TextField(placeholder, text: $text)
-            .keyboardType(decimals ? .decimalPad : .numberPad)
-            .multilineTextAlignment(.center)
-            .font(.figure(.title3))
-            .monospacedDigit()
-            .frame(maxWidth: .infinity, minHeight: 40)
-            .background(Theme.cardRaised, in: .rect(cornerRadius: 10, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(.tint, lineWidth: mine ? 1.5 : 0)
+        HStack(spacing: 0) {
+            nudge(-1)
+            center.frame(maxWidth: .infinity)
+            nudge(1)
+        }
+        .frame(minHeight: 44)
+        .background(Theme.cardRaised, in: .rect(cornerRadius: 12, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(.tint, lineWidth: mine || wheel ? 1.5 : 0)
+        }
+        .sensoryFeedback(.increase, trigger: ups)
+        .sensoryFeedback(.decrease, trigger: downs)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(render(value).isEmpty ? "none" : render(value))
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: bump(1)
+            case .decrement: bump(-1)
+            @unknown default: break
             }
-            .focused($mine)
-            .focused(focus)
-            .onAppear { text = render(value) }
-            .onChange(of: value) { _, v in if !mine { text = render(v) } }
-            .onChange(of: text) { _, t in
-                guard mine else { return }
-                value = Double(t.replacingOccurrences(of: ",", with: ".")) ?? 0
-            }
-            .onChange(of: mine) { _, on in if !on { text = render(value) } }
-            .accessibilityLabel(label)
+        }
+        .popover(isPresented: $wheel) { wheelPicker }
+    }
+
+    @ViewBuilder
+    private var center: some View {
+        if typing {
+            TextField(placeholder, text: $text)
+                .keyboardType(decimals ? .decimalPad : .numberPad)
+                .multilineTextAlignment(.center)
+                .font(.figure(.title3))
+                .monospacedDigit()
+                .focused($mine)
+                .focused(focus)
+                .onAppear { text = render(value); mine = true }
+                .onChange(of: text) { _, t in
+                    guard mine else { return }
+                    value = min(max(Double(t.replacingOccurrences(of: ",", with: ".")) ?? 0, range.lowerBound), range.upperBound)
+                }
+                .onChange(of: mine) { _, on in if !on { typing = false } }
+        } else {
+            Text(render(value).isEmpty ? placeholder : render(value))
+                .font(.figure(.title3))
+                .monospacedDigit()
+                .foregroundStyle(value == 0 ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color(.label)))
+                .contentTransition(.numericText(value: value))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(.rect)
+                // One gesture, long press first: with separate modifiers the tap
+                // also fired on release and opened the keyboard over the wheel.
+                .gesture(
+                    LongPressGesture(minimumDuration: 0.35)
+                        .onEnded { _ in wheel = true }
+                        .exclusively(before: TapGesture().onEnded { typing = true })
+                )
+                .sensoryFeedback(.impact(weight: .medium), trigger: wheel) { _, on in on }
+        }
+    }
+
+    private func nudge(_ direction: Int) -> some View {
+        Button { bump(direction) } label: {
+            Image(systemName: direction < 0 ? "minus" : "plus")
+                .font(.footnote.weight(.bold))
+                .frame(width: 30, height: 44)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .buttonRepeatBehavior(.enabled)
+        .foregroundStyle(.tint)
+        .disabled(direction < 0 ? value <= range.lowerBound : value >= range.upperBound)
+        .opacity(direction < 0 && value <= range.lowerBound ? 0.3 : 1)
+    }
+
+    private func bump(_ direction: Int) {
+        // An off-grid value snaps to the grid first: 137 goes + to 140, − to 135.
+        let snapped = (value / step).rounded(direction > 0 ? .up : .down) * step
+        let next = abs(snapped - value) < 1e-9 ? value + Double(direction) * step : snapped
+        let clamped = min(max(next, range.lowerBound), range.upperBound)
+        guard clamped != value else { return }
+        withAnimation(.snappy(duration: 0.2)) { value = clamped }
+        if direction > 0 { ups += 1 } else { downs += 1 }
+    }
+
+    private var wheelPicker: some View {
+        ValueWheel(spec: WheelSpec(label: label, range: range, step: fine, current: value,
+                                   display: { Format.number($0, maxFraction: decimals ? 2 : 0) },
+                                   pick: { value = $0 }))
     }
 
     private func render(_ v: Double) -> String {

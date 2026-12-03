@@ -22,34 +22,26 @@ struct WorkoutLiveActivity: Widget {
             let state = context.state
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(state.restEndsAt != nil ? "Rest" : "Elapsed").font(.caption2).foregroundStyle(.secondary)
-                        TimerText(state: state).font(.system(.title2, weight: .heavy).width(.compressed))
-                    }
+                    Label(context.attributes.workoutName, systemImage: "flame.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .padding(.leading, 4)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text("Sets").font(.caption2).foregroundStyle(.secondary)
-                        Text("\(state.completedSets)/\(state.totalSets)")
-                            .font(.system(.title2, weight: .heavy).width(.compressed))
-                            .monospacedDigit()
-                    }
+                    Text("\(state.completedSets) of \(state.totalSets)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .padding(.trailing, 4)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        if let exercise = state.currentExercise {
-                            HStack {
-                                Text(exercise).font(.headline).lineLimit(1)
-                                Spacer()
-                                if let next = state.nextSet { Text(next).font(.subheadline.weight(.medium)).foregroundStyle(.secondary) }
-                            }
-                        } else {
-                            Text("All sets done. Finish when ready.").font(.headline)
-                        }
-                        ProgressView(value: Double(state.completedSets), total: Double(max(state.totalSets, 1)))
-                            .tint(ember)
+                    VStack(alignment: .leading, spacing: 10) {
+                        NowBlock(state: state, timerSize: .largeTitle)
+                        SetTicks(done: state.completedSets, total: state.totalSets)
                         ActionRow(state: state)
                     }
+                    .padding(.horizontal, 4)
                 }
             } compactLeading: {
                 Image(systemName: state.restEndsAt != nil ? "timer" : "flame.fill").foregroundStyle(ember)
@@ -90,37 +82,86 @@ private struct LockScreenView: View {
     let state: WorkoutActivityAttributes.ContentState
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
                 Label(name, systemImage: "flame.fill")
-                    .font(.headline)
                     .labelStyle(.titleAndIcon)
                     .lineLimit(1)
                 Spacer()
-                VStack(alignment: .trailing, spacing: 0) {
-                    TimerText(state: state)
-                        .font(.system(.title, weight: .heavy).width(.compressed))
-                        .foregroundStyle(state.restEndsAt != nil ? ember : .primary)
-                    Text(state.restEndsAt != nil ? "rest" : state.elapsedOrigin == nil ? "paused" : "elapsed")
-                        .font(.caption2).foregroundStyle(.secondary)
-                }
+                Text("\(state.completedSets) of \(state.totalSets) sets").monospacedDigit()
             }
-            if let exercise = state.currentExercise {
-                HStack {
-                    Text("Next: \(exercise)").font(.subheadline.weight(.semibold)).lineLimit(1)
-                    Spacer()
-                    if let next = state.nextSet { Text(next).font(.subheadline).foregroundStyle(.secondary).monospacedDigit() }
-                }
-            }
-            ProgressView(value: Double(state.completedSets), total: Double(max(state.totalSets, 1))) {
-                EmptyView()
-            } currentValueLabel: {
-                Text("\(state.completedSets) of \(state.totalSets) sets").font(.caption2)
-            }
-            .tint(ember)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+
+            NowBlock(state: state, timerSize: .largeTitle)
+            SetTicks(done: state.completedSets, total: state.totalSets)
             ActionRow(state: state)
         }
         .padding(16)
+    }
+}
+
+/// What to do now on the left, the clock on the right. The exercise is the
+/// headline; its numbers sit under it in the figure face, as on the set row.
+private struct NowBlock: View {
+    let state: WorkoutActivityAttributes.ContentState
+    let timerSize: Font.TextStyle
+
+    private var resting: Bool { state.restEndsAt.map { $0 > .now } ?? false }
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(resting ? "Resting · up next" : state.currentExercise == nil ? "All sets done" : "Up next")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(ember)
+                Text(state.currentExercise ?? "Finish when ready")
+                    .font(.title3.weight(.bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                if let next = state.nextSet {
+                    Text(next)
+                        .font(.system(.title3, weight: .heavy).width(.compressed))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            VStack(alignment: .trailing, spacing: 0) {
+                TimerText(state: state)
+                    .font(.system(timerSize, weight: .heavy).width(.compressed))
+                    .foregroundStyle(resting ? ember : .primary)
+                    .contentTransition(.numericText(countsDown: resting))
+                Text(resting ? "rest" : state.elapsedOrigin == nil ? "paused" : "elapsed")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
+            .fixedSize()
+        }
+    }
+}
+
+/// One tick per set, lit as it's done. Past a couple of dozen sets the ticks
+/// would be slivers, so it falls back to a plain bar.
+private struct SetTicks: View {
+    let done: Int
+    let total: Int
+
+    var body: some View {
+        if total > 0 && total <= 24 {
+            HStack(spacing: 3) {
+                ForEach(0..<total, id: \.self) { i in
+                    Capsule()
+                        .fill(i < done ? AnyShapeStyle(ember) : AnyShapeStyle(.quaternary))
+                        .frame(height: 5)
+                }
+            }
+            .accessibilityElement()
+            .accessibilityLabel("\(done) of \(total) sets done")
+        } else {
+            ProgressView(value: Double(done), total: Double(max(total, 1))).tint(ember)
+        }
     }
 }
 
@@ -135,22 +176,26 @@ private struct ActionRow: View {
                 Button(intent: AddRestIntent()) {
                     Label("30s", systemImage: "plus").frame(maxWidth: .infinity)
                 }
-                .tint(.secondary)
+                .buttonStyle(.bordered)
+                .tint(.primary)
                 Button(intent: SkipRestIntent()) {
                     Label("Skip rest", systemImage: "forward.end.fill").frame(maxWidth: .infinity)
                 }
+                .buttonStyle(.borderedProminent)
                 .tint(ember)
+                .foregroundStyle(.black)
             } else if state.currentExercise != nil {
                 Button(intent: CompleteNextSetIntent()) {
-                    Label(state.nextSet.map { "Done · \($0)" } ?? "Done set", systemImage: "checkmark")
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity)
+                    Label("Done", systemImage: "checkmark").frame(maxWidth: .infinity)
                 }
+                .buttonStyle(.borderedProminent)
                 .tint(ember)
+                .foregroundStyle(.black)
+                .accessibilityLabel(state.nextSet.map { "Done, \($0)" } ?? "Done set")
             }
         }
-        .font(.subheadline.weight(.semibold))
-        .buttonStyle(.bordered)
+        .font(.subheadline.weight(.bold))
+        .controlSize(.large)
         .buttonBorderShape(.capsule)
     }
 }

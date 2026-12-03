@@ -47,21 +47,26 @@ struct SessionDetailView: View {
 
     private func content(_ d: SessionDetail) -> some View {
         List {
+            // A header, not a row: rows are clipped to the card's rounded corner,
+            // which shaved the first letter of the date off a clear row.
             Section {
+            } header: {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(d.completedAt?.formatted(.dateTime.weekday(.wide).month(.wide).day().hour().minute()) ?? "")
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                     HStack {
                         Figure(value: d.duration.map { Format.clock(seconds: Int($0)) } ?? "—", label: "time")
-                        Figure(value: "\(d.totalSets)", label: "sets")
+                        Figure(value: "\(d.totalSets)", label: d.totalSets == 1 ? "set" : "sets")
                         Figure(value: Format.compact(d.totalVolume), label: Format.unit(model.useMetric))
                     }
                     if let notes = d.notes, !notes.isEmpty, !notes.hasPrefix("seed:") {
-                        Text(notes)
+                        Text(notes).font(.body).foregroundStyle(Color(.label))
                     }
                 }
-                .listRowBackground(Color.clear)
-                .listRowInsets(.init(top: 0, leading: 4, bottom: 8, trailing: 4))
+                .textCase(nil)
+                .foregroundStyle(Color(.label))
+                .padding(.bottom, 4)
             }
             ForEach(d.orderedExercises, id: \.id) { item in
                 let cardio = model.exercise(item.performance.exerciseKey)?.isCardio ?? false

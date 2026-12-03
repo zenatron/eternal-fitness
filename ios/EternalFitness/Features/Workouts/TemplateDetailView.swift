@@ -27,12 +27,14 @@ struct TemplateDetailView: View {
 
     private func content(_ t: WorkoutTemplate) -> some View {
         List {
+            // A header, not a clear row, so the card's rounded clip can't shave text.
             Section {
+            } header: {
                 VStack(alignment: .leading, spacing: 12) {
                     if let d = t.description, !d.isEmpty { Text(d).foregroundStyle(.secondary) }
                     HStack {
-                        Figure(value: "\(t.exerciseCount)", label: "exercises")
-                        Figure(value: "\(t.setCount)", label: "sets")
+                        Figure(value: "\(t.exerciseCount)", label: t.exerciseCount == 1 ? "exercise" : "exercises")
+                        Figure(value: "\(t.setCount)", label: t.setCount == 1 ? "set" : "sets")
                         Figure(value: "~\(Int(t.estimatedDuration))", label: "minutes")
                     }
                     if let r = Recovery.readiness(of: t, library: Dictionary(model.library.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a }), recovery: model.recovery), !r.tired.isEmpty {
@@ -40,8 +42,10 @@ struct TemplateDetailView: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                .listRowBackground(Color.clear)
-                .listRowInsets(.init(top: 0, leading: 4, bottom: 8, trailing: 4))
+                .textCase(nil)
+                .font(.body)
+                .foregroundStyle(Color(.label))
+                .padding(.bottom, 4)
             }
 
             ForEach(t.exercises) { ex in

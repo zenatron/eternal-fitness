@@ -41,7 +41,10 @@ enum Format {
         let s = Int(seconds.rounded())
         let h = s / 3600, m = (s % 3600) / 60
         if h > 0 { return m > 0 ? "\(h) h \(m) min" : "\(h) h" }
-        if m > 0 { return "\(m) min" }
+        // Short efforts step in 30 s, so a 1:30 plank must not read "1 min";
+        // past ten minutes the seconds are noise.
+        let sec = s % 60
+        if m > 0 { return m < 10 && sec > 0 ? "\(m) min \(sec) s" : "\(m) min" }
         return "\(s) s"
     }
 

@@ -138,7 +138,8 @@ struct SectionLabel: View {
 struct Figure: View {
     let value: String
     let label: String
-    var tint: Color = .primary
+    /// The label colour itself, not `.primary`: inside a list header `.primary` resolves to grey.
+    var tint: Color = Color(.label)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -154,6 +155,58 @@ struct Figure: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A list of values to spin through, like the iOS timer: what a long press on
+/// a number opens.
+struct WheelSpec {
+    let label: String
+    let values: [Double]
+    let current: Double
+    let display: (Double) -> String
+    let pick: (Double) -> Void
+
+    /// Evenly spaced values from `range.lowerBound` in steps of `step`.
+    init(label: String, range: ClosedRange<Double>, step: Double, current: Double,
+         display: @escaping (Double) -> String, pick: @escaping (Double) -> Void) {
+        let count = Int(((range.upperBound - range.lowerBound) / step).rounded(.down))
+        self.label = label
+        self.values = (0...count).map { range.lowerBound + Double($0) * step }
+        self.current = current
+        self.display = display
+        self.pick = pick
+    }
+}
+
+struct ValueWheel: View {
+    let spec: WheelSpec
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Text(spec.label).font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 10)
+            Picker(spec.label, selection: Binding(
+                get: { nearest },
+                set: { spec.pick(spec.values[$0]) }
+            )) {
+                ForEach(spec.values.indices, id: \.self) { i in
+                    Text(spec.display(spec.values[i]))
+                        .font(.figure(.title2))
+                        .monospacedDigit()
+                        .tag(i)
+                }
+            }
+            .pickerStyle(.wheel)
+            .frame(width: 200, height: 180)
+        }
+        .presentationCompactAdaptation(.popover)
+    }
+
+    /// The value already set may sit between steps (a typed 137): start on the closest.
+    private var nearest: Int {
+        guard let first = spec.values.first, spec.values.count > 1 else { return 0 }
+        let step = spec.values[1] - first
+        return min(max(Int(((spec.current - first) / step).rounded()), 0), spec.values.count - 1)
     }
 }
 

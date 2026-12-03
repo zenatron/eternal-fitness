@@ -431,9 +431,22 @@ final class WorkoutController {
 
     private func nextSetDescription() -> String? {
         guard let next = nextUp else { return nil }
+        guard let detail = nextSetDetail() else { return next.exercise.name }
+        return "\(next.exercise.name) · \(detail)"
+    }
+
+    /// Just the numbers of the next set: "135 lbs × 8", "20 min · 3 mi", or nil
+    /// when there's nothing worth showing (a blank set). A timed set is one with
+    /// a duration and no reps; cardio sets carry reps of 0, not nil.
+    private func nextSetDetail() -> String? {
+        guard let set = nextUp?.set else { return nil }
         let metric = AppModel.useMetricSnapshot
-        if let d = next.set.actualDuration, next.set.actualReps == nil { return "\(next.exercise.name) · \(Format.duration(seconds: d))" }
-        return "\(next.exercise.name) · \(Format.set(weight: next.set.actualWeight, reps: next.set.actualReps, metric: metric))"
+        if let d = set.actualDuration, d > 0, (set.actualReps ?? 0) == 0 {
+            let distance = set.actualDistance.flatMap { $0 > 0 ? Format.distance(meters: $0, metric: metric) : nil }
+            return [Format.duration(seconds: d), distance].compactMap { $0 }.joined(separator: " · ")
+        }
+        if (set.actualReps ?? 0) == 0 && (set.actualWeight ?? 0) == 0 { return nil }
+        return Format.set(weight: set.actualWeight, reps: set.actualReps, metric: metric)
     }
 
     // MARK: Persistence and sync
@@ -608,7 +621,7 @@ final class WorkoutController {
         let elapsed = self.elapsed()
         return .init(
             currentExercise: nextUp?.exercise.name,
-            nextSet: nextUp.map { _ in nextSetDescription()?.components(separatedBy: " · ").last ?? "" },
+            nextSet: nextSetDetail(),
             completedSets: t.done,
             totalSets: t.total,
             restEndsAt: restEndsAt,

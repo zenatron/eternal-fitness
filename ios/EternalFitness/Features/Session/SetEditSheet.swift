@@ -20,6 +20,8 @@ struct SetEditSheet: View {
     private var library: LibraryExercise? { model.exercise(exercise.exerciseKey) }
     private var cardio: Bool { library?.isCardio ?? (set?.actualReps == nil && set?.actualDuration != nil) }
     private var metric: Bool { model.useMetric }
+    /// 100 m, or a tenth of a mile.
+    private var distanceStep: Double { metric ? 100 : 160.9344 }
 
     var body: some View {
         NavigationStack {
@@ -27,17 +29,27 @@ struct SetEditSheet: View {
                 VStack(spacing: 20) {
                     if let set {
                         if cardio {
-                            BigStepper(title: "Time", value: Format.duration(seconds: set.actualDuration ?? 0),
+                            BigStepper(title: "Time", value: Format.clock(seconds: Int(set.actualDuration ?? 0)),
                                        decrement: { change { $0.actualDuration = max(0, ($0.actualDuration ?? 0) - 30) } },
-                                       increment: { change { $0.actualDuration = ($0.actualDuration ?? 0) + 30 } })
+                                       increment: { change { $0.actualDuration = ($0.actualDuration ?? 0) + 30 } },
+                                       wheel: WheelSpec(label: "Time", range: 0...10_800, step: 30, current: set.actualDuration ?? 0,
+                                                        display: { Format.clock(seconds: Int($0)) },
+                                                        pick: { v in change { $0.actualDuration = v } }))
                             BigStepper(title: "Distance", value: Format.distance(meters: set.actualDistance ?? 0, metric: metric),
-                                       decrement: { change { $0.actualDistance = max(0, ($0.actualDistance ?? 0) - (metric ? 100 : 160.9344)) } },
-                                       increment: { change { $0.actualDistance = ($0.actualDistance ?? 0) + (metric ? 100 : 160.9344) } })
+                                       decrement: { change { $0.actualDistance = max(0, ($0.actualDistance ?? 0) - distanceStep) } },
+                                       increment: { change { $0.actualDistance = ($0.actualDistance ?? 0) + distanceStep } },
+                                       wheel: WheelSpec(label: "Distance", range: 0...(distanceStep * 300), step: distanceStep,
+                                                        current: set.actualDistance ?? 0,
+                                                        display: { Format.distance(meters: $0, metric: metric) },
+                                                        pick: { v in change { $0.actualDistance = v } }))
                         } else {
                             WeightField(weight: set.actualWeight ?? 0, metric: metric) { w in change { $0.actualWeight = w } }
                             BigStepper(title: "Reps", value: "\(set.actualReps ?? 0)",
                                        decrement: { change { $0.actualReps = max(0, ($0.actualReps ?? 0) - 1) } },
-                                       increment: { change { $0.actualReps = ($0.actualReps ?? 0) + 1 } })
+                                       increment: { change { $0.actualReps = ($0.actualReps ?? 0) + 1 } },
+                                       wheel: WheelSpec(label: "Reps", range: 0...100, step: 1, current: Double(set.actualReps ?? 0),
+                                                        display: { Format.number($0, maxFraction: 0) },
+                                                        pick: { v in change { $0.actualReps = Int(v) } }))
                             rpePicker(set)
                             insights(set)
                             if library?.barbell ?? false, let w = set.actualWeight, w > 0 {
@@ -95,7 +107,7 @@ struct SetEditSheet: View {
                 Figure(value: Format.weight(e1rm, metric: metric), label: "estimated 1RM")
                 if let best, best > 0 {
                     Figure(value: Format.percent(e1rm / best - 1), label: "vs last time",
-                           tint: e1rm >= best ? Theme.success : .secondary)
+                           tint: e1rm > best * 1.005 ? Theme.success : .secondary)
                 }
             }
             // A firm knock the moment the numbers overtake last time — felt without looking down.
@@ -120,9 +132,12 @@ struct BigStepper: View {
     let value: String
     let decrement: () -> Void
     let increment: () -> Void
+    /// Hold the number to spin through values instead of tapping.
+    var wheel: WheelSpec? = nil
     // Each press ticks; held buttons repeat, so the feedback repeats with them like a detent.
     @State private var ups = 0
     @State private var downs = 0
+    @State private var spinning = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -132,16 +147,25 @@ struct BigStepper: View {
                 Text(value)
                     .font(.figure(.largeTitle))
                     .monospacedDigit()
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, minHeight: 56)
                     .contentTransition(.numericText())
+                    .contentShape(.rect)
+                    .onLongPressGesture(minimumDuration: 0.35) { if wheel != nil { spinning = true } }
+                    .popover(isPresented: $spinning) { if let wheel { ValueWheel(spec: wheel) } }
                     .accessibilityLabel(title)
                     .accessibilityValue(value)
+                    .accessibilityAction(named: "Choose from a list") { if wheel != nil { spinning = true } }
                 stepButton("plus", label: "More \(title.lowercased())") { ups += 1; increment() }
             }
             .padding(8)
             .sensoryFeedback(.increase, trigger: ups)
             .sensoryFeedback(.decrease, trigger: downs)
+            .sensoryFeedback(.impact(weight: .medium), trigger: spinning) { _, on in on }
             .background(Theme.cardRaised, in: .rect(cornerRadius: 18, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(.tint, lineWidth: spinning ? 1.5 : 0)
+            }
         }
     }
 
@@ -156,12 +180,15 @@ struct BigStepper: View {
     }
 }
 
-/// Weight, with steppers in plate-sized jumps and a field for typing an exact value.
+/// Weight, with steppers in plate-sized jumps. Tap the number to type an
+/// exact value; hold it to spin a wheel in half-plate steps.
 struct WeightField: View {
     let weight: Double
     let metric: Bool
     let onChange: (Double) -> Void
     @State private var text = ""
+    @State private var typing = false
+    @State private var spinning = false
     @FocusState private var focused: Bool
     @State private var ups = 0
     @State private var downs = 0
@@ -173,26 +200,19 @@ struct WeightField: View {
             Text("Weight (\(Format.unit(metric)))").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
             HStack {
                 button("minus", "Less weight") { downs += 1; onChange(max(0, weight - step)) }
-                TextField("0", text: $text)
-                    .keyboardType(.decimalPad)
-                    .multilineTextAlignment(.center)
-                    .font(.figure(.largeTitle))
-                    .monospacedDigit()
-                    .focused($focused)
-                    .onChange(of: text) { _, new in
-                        guard focused, let v = Double(new.replacingOccurrences(of: ",", with: ".")) else { return }
-                        onChange(v)
-                    }
-                    .accessibilityLabel("Weight in \(Format.unit(metric))")
+                center.frame(maxWidth: .infinity, minHeight: 56)
                 button("plus", "More weight") { ups += 1; onChange(weight + step) }
             }
             .padding(8)
             .sensoryFeedback(.increase, trigger: ups)
             .sensoryFeedback(.decrease, trigger: downs)
+            .sensoryFeedback(.impact(weight: .medium), trigger: spinning) { _, on in on }
             .background(Theme.cardRaised, in: .rect(cornerRadius: 18, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(.tint, lineWidth: focused || spinning ? 1.5 : 0)
+            }
         }
-        .onAppear { text = Format.number(weight, maxFraction: 2) }
-        .onChange(of: weight) { _, w in if !focused { text = Format.number(w, maxFraction: 2) } }
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
@@ -201,8 +221,51 @@ struct WeightField: View {
         }
     }
 
+    @ViewBuilder
+    private var center: some View {
+        if typing {
+            TextField("0", text: $text)
+                .keyboardType(.decimalPad)
+                .multilineTextAlignment(.center)
+                .font(.figure(.largeTitle))
+                .monospacedDigit()
+                .focused($focused)
+                .onAppear { text = weight == 0 ? "" : Format.number(weight, maxFraction: 2); focused = true }
+                .onChange(of: text) { _, new in
+                    guard focused else { return }
+                    onChange(Double(new.replacingOccurrences(of: ",", with: ".")) ?? 0)
+                }
+                .onChange(of: focused) { _, on in if !on { typing = false } }
+                .accessibilityLabel("Weight in \(Format.unit(metric))")
+        } else {
+            Text(Format.number(weight, maxFraction: 2))
+                .font(.figure(.largeTitle))
+                .monospacedDigit()
+                .foregroundStyle(weight == 0 ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color(.label)))
+                .contentTransition(.numericText(value: weight))
+                .frame(maxWidth: .infinity, minHeight: 56)
+                .contentShape(.rect)
+                // One gesture, long press first, so lifting the finger doesn't also open the keyboard.
+                .gesture(
+                    LongPressGesture(minimumDuration: 0.35)
+                        .onEnded { _ in spinning = true }
+                        .exclusively(before: TapGesture().onEnded { typing = true })
+                )
+                .popover(isPresented: $spinning) {
+                    ValueWheel(spec: WheelSpec(label: "Weight (\(Format.unit(metric)))",
+                                               range: 0...(metric ? 500 : 1100), step: step / 2, current: weight,
+                                               display: { Format.number($0, maxFraction: 2) },
+                                               pick: onChange))
+                }
+                .accessibilityLabel("Weight in \(Format.unit(metric))")
+                .accessibilityValue(Format.number(weight, maxFraction: 2))
+                .accessibilityHint("Double-tap to type a weight.")
+                .accessibilityAction(named: "Choose from a list") { spinning = true }
+        }
+    }
+
     private func button(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
-        Button { focused = false; action() } label: {
+        Button { focused = false; withAnimation(.snappy(duration: 0.2)) { action() } } label: {
             Image(systemName: symbol).font(.title2.weight(.bold)).frame(width: 56, height: 56)
         }
         .buttonStyle(.bordered)
