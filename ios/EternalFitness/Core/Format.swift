@@ -87,10 +87,13 @@ enum Format {
     }
 
     /// Server day keys are "yyyy-MM-dd" in the person's own time zone.
+    /// A server day key, "2026-12-03", as local midnight. Monthly buckets come as
+    /// "2026-12" and mean the first of the month; rejecting them put every month
+    /// of a 1Y or All chart on today, stacked into one bar.
     static func day(_ key: String) -> Date? {
         let parts = key.split(separator: "-").compactMap { Int($0) }
-        guard parts.count == 3 else { return nil }
-        return Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+        guard parts.count == 2 || parts.count == 3 else { return nil }
+        return Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1], day: parts.count == 3 ? parts[2] : 1))
     }
 
     static func prType(_ type: String) -> String {

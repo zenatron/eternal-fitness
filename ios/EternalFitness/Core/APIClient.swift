@@ -4,6 +4,7 @@ enum APIError: LocalizedError, Equatable {
     case notConfigured
     case unauthorized
     case offline
+    case timedOut
     case server(status: Int, message: String)
     case decoding(String)
 
@@ -12,12 +13,13 @@ enum APIError: LocalizedError, Equatable {
         case .notConfigured: "No server is set up yet."
         case .unauthorized: "Your session ended. Sign in again."
         case .offline: "Can't reach your server. Check your connection."
+        case .timedOut: "Your server took too long to answer. Try again."
         case .server(_, let message): message
         case .decoding: "The server sent something this version of the app doesn't understand."
         }
     }
 
-    var isConnectivity: Bool { self == .offline }
+    var isConnectivity: Bool { self == .offline || self == .timedOut }
 }
 
 /// Talks to the Eternal Fitness server with the session cookie from `Session`.
@@ -116,6 +118,8 @@ final class APIClient {
         let response: URLResponse
         do {
             (data, response) = try await urlSession.data(for: request)
+        } catch let error as URLError where error.code == .timedOut {
+            throw APIError.timedOut
         } catch let error as URLError where error.code != .cancelled {
             throw APIError.offline
         }

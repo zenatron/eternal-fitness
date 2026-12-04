@@ -130,7 +130,7 @@ private struct OverviewSection: View {
         let query = ["period": period.rawValue]
         if report == nil || report?.period.label != period.rawValue { report = model.api.cached("api/progress", query: query) }
         do { report = try await model.api.get("api/progress", query: query); error = nil }
-        catch { if report == nil { self.error = error } }
+        catch { if !Task.isCancelled, report == nil { self.error = error } }
     }
 }
 
@@ -189,7 +189,7 @@ private struct StrengthSection: View {
         let query = ["period": period.rawValue]
         insights = model.api.cached("api/insights", query: query) ?? insights
         do { insights = try await model.api.get("api/insights", query: query); error = nil }
-        catch { if insights == nil { self.error = error } }
+        catch { if !Task.isCancelled, insights == nil { self.error = error } }
     }
 }
 
@@ -276,7 +276,7 @@ private struct MusclesSection: View {
     private func load() async {
         insights = model.api.cached("api/insights", query: ["period": "90d"]) ?? insights
         do { insights = try await model.api.get("api/insights", query: ["period": "90d"]); error = nil }
-        catch { if insights == nil { self.error = error } }
+        catch { if !Task.isCancelled, insights == nil { self.error = error } }
     }
 }
 
@@ -335,7 +335,7 @@ private struct RecordsSection: View {
     private func load() async {
         list = model.api.cached("api/personal-records") ?? list
         do { list = try await model.api.get("api/personal-records"); error = nil }
-        catch { if list == nil { self.error = error } }
+        catch { if !Task.isCancelled, list == nil { self.error = error } }
     }
 }
 

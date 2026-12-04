@@ -9,6 +9,8 @@ nonisolated struct Dashboard: Decodable, Sendable {
         var title: String
         var completedAt: Date?
         var volumeLabel: String?
+        /// The raw figure; older servers send only the label.
+        var volume: Double?
     }
     struct WeightProgress: Decodable, Sendable {
         var current: Double

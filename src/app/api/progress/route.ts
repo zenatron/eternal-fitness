@@ -67,11 +67,8 @@ export async function GET(request: Request) {
         groupBy = 'week';
         break;
       case '1y':
-        startDate.setFullYear(now.getFullYear() - 1);
+        lastNDays(365);
         groupBy = 'month';
-        prevEndDate = new Date(startDate);
-        prevStartDate = new Date(startDate);
-        prevStartDate.setFullYear(prevStartDate.getFullYear() - 1);
         break;
       default:
         startDate = new Date(0);

@@ -37,13 +37,25 @@ const DAY_MS = 86_400_000;
  * `en-CA` formats as `YYYY-MM-DD`, which is the whole reason it is used here
  * rather than the user's locale — this is a key, not display text.
  */
+/**
+ * Formatters are cached per zone. Building one costs far more than using it,
+ * and the stats routes resolve days in a loop: built fresh on every call, a
+ * one-year progress report spent thirty seconds constructing formatters.
+ */
+const dayFormatters = new Map<string, Intl.DateTimeFormat>();
+
 function dayFormatter(timeZone: string): Intl.DateTimeFormat {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  });
+  let formatter = dayFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    });
+    dayFormatters.set(timeZone, formatter);
+  }
+  return formatter;
 }
 
 /**
@@ -57,8 +69,9 @@ function dayFormatter(timeZone: string): Intl.DateTimeFormat {
  */
 export function resolveTimeZone(timeZone?: string | null): string {
   if (!timeZone) return UTC;
+  if (dayFormatters.has(timeZone)) return timeZone;
   try {
-    new Intl.DateTimeFormat('en-CA', { timeZone });
+    dayFormatter(timeZone);
     return timeZone;
   } catch {
     return UTC;
@@ -162,15 +175,19 @@ export function startOfDayInZone(key: DayKey, timeZone: string): Date {
     guess = new Date(guess.getTime() + drift * DAY_MS);
   }
 
-  // Walk back to the first minute that is still the target day. The probe above
-  // lands somewhere inside it, not necessarily at its start.
-  let cursor = guess;
-  for (let i = 0; i < 26 * 60; i++) {
-    const previous = new Date(cursor.getTime() - 60_000);
-    if (dayKeyOf(previous, zone) !== key) break;
-    cursor = previous;
+  // Find the first minute that is still the target day. The probe above lands
+  // somewhere inside it, not necessarily at its start. No civil day runs past
+  // 26 hours, so 27 hours back is certainly an earlier day; bisect between the
+  // two by whole minutes (a dozen probes, where walking took up to 1,500).
+  if (dayKeyOf(guess, zone) !== key) return guess;
+  let inside = Math.round(guess.getTime() / 60_000);
+  let before = inside - 27 * 60;
+  while (inside - before > 1) {
+    const mid = Math.floor((before + inside) / 2);
+    if (dayKeyOf(new Date(mid * 60_000), zone) < key) before = mid;
+    else inside = mid;
   }
-  return cursor;
+  return new Date(inside * 60_000);
 }
 
 /**

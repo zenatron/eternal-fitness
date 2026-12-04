@@ -237,6 +237,9 @@ export async function GET() {
           completedAt: session.completedAt?.toISOString() ?? null,
           // Null for sessions that moved no weight (a run), rather than "0 lbs".
           volumeLabel: session.totalVolume > 0 ? formattedVolume : null,
+          // The figure itself, for clients that format numbers their own way
+          // (the iOS app shortens only past 10,000, like its other figures).
+          volume: session.totalVolume > 0 ? session.totalVolume : null,
         };
       }),
       stats: {

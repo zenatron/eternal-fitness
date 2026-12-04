@@ -364,14 +364,14 @@ struct TodayView: View {
                                 // At accessibility sizes the volume joins the date line,
                                 // so the name keeps the full width instead of wrapping word by word.
                                 if typeSize.isAccessibilitySize {
-                                    Text([Format.relative(item.completedAt), item.volumeLabel].compactMap { $0 }.joined(separator: " · "))
+                                    Text([Format.relative(item.completedAt), volumeText(item)].compactMap { $0 }.joined(separator: " · "))
                                         .font(.footnote).foregroundStyle(.secondary)
                                 } else {
                                     Text(Format.relative(item.completedAt)).font(.footnote).foregroundStyle(.secondary)
                                 }
                             }
                             Spacer()
-                            if !typeSize.isAccessibilitySize, let v = item.volumeLabel {
+                            if !typeSize.isAccessibilitySize, let v = volumeText(item) {
                                 Text(v).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
                             }
                             Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
@@ -389,6 +389,15 @@ struct TodayView: View {
 }
 
 /// The last 30 days as a row of marks; trained days are filled.
+private extension TodayView {
+    /// Formatted here like every other volume in the app ("4,050 lbs", "12.5k lbs"),
+    /// falling back to the server's label for older servers.
+    func volumeText(_ item: Dashboard.Activity) -> String? {
+        if let v = item.volume, v > 0 { return Format.volume(v, metric: model.useMetric) }
+        return item.volumeLabel
+    }
+}
+
 struct ActivityStrip: View {
     let days: [Dashboard.ActivityDay]
     let accent: Color
