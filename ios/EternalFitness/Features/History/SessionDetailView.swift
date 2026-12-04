@@ -146,6 +146,7 @@ struct EditSessionView: View {
     @State private var performance: [String: ExercisePerformance] = [:]
     @State private var saving = false
     @State private var error: String?
+    @FocusState private var setFocus: Bool
 
     var body: some View {
         NavigationStack {
@@ -155,7 +156,7 @@ struct EditSessionView: View {
                     Stepper(value: $minutes, in: 1...600, step: 5) { LabeledContent("Duration", value: "\(minutes) min") }
                     TextField("Notes", text: $notes, axis: .vertical).lineLimit(1...5)
                 }
-                PerformanceEditor(exercises: detail.orderedExercises.map { ($0.id, $0.name) }, performance: $performance)
+                PerformanceEditor(exercises: detail.orderedExercises.map { ($0.id, $0.name) }, performance: $performance, focus: $setFocus)
                 if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
             }
             .scrollContentBackground(.hidden)
@@ -163,6 +164,10 @@ struct EditSessionView: View {
             .navigationTitle("Edit workout")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { setFocus = false }
+                }
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(saving ? "Saving…" : "Save") { Task { await save() } }.disabled(saving)
@@ -199,7 +204,9 @@ struct PerformanceEditor: View {
     @Environment(AppModel.self) private var model
     let exercises: [(id: String, name: String)]
     @Binding var performance: [String: ExercisePerformance]
-    @FocusState private var focus: Bool
+    /// Owned by the form, which carries the keyboard's Done button: a toolbar
+    /// here would be applied once per exercise and stack up copies.
+    var focus: FocusState<Bool>.Binding
 
     var body: some View {
         ForEach(exercises, id: \.id) { ex in
@@ -207,7 +214,7 @@ struct PerformanceEditor: View {
                 let cardio = model.exercise(perf.exerciseKey)?.isCardio ?? false
                 Section {
                     ForEach(perf.sets.indices, id: \.self) { i in
-                        CompactSetEditor(set: binding(ex.id, i), index: i, cardio: cardio, metric: model.useMetric, focus: $focus)
+                        CompactSetEditor(set: binding(ex.id, i), index: i, cardio: cardio, metric: model.useMetric, focus: focus)
                             // The fields are boxes already; a hairline under half of each row only adds noise.
                             .listRowSeparator(.hidden)
                     }
@@ -219,12 +226,6 @@ struct PerformanceEditor: View {
                         Text(cardio ? "minutes" : "\(Format.unit(model.useMetric)) × reps").font(.caption)
                     }
                 }
-            }
-        }
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("Done") { focus = false }
             }
         }
     }
@@ -284,6 +285,7 @@ struct LogWorkoutView: View {
     @State private var performance: [String: ExercisePerformance] = [:]
     @State private var saving = false
     @State private var error: String?
+    @FocusState private var setFocus: Bool
 
     private var template: WorkoutTemplate? { model.templates.first { $0.id == templateId } }
 
@@ -302,7 +304,7 @@ struct LogWorkoutView: View {
                     if template != nil { Text("Sets start at the workout's targets and ticked off. Change what was different.") }
                 }
                 if let template {
-                    PerformanceEditor(exercises: template.exercises.map { ($0.id, $0.name) }, performance: $performance)
+                    PerformanceEditor(exercises: template.exercises.map { ($0.id, $0.name) }, performance: $performance, focus: $setFocus)
                 }
                 if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
             }
@@ -311,6 +313,10 @@ struct LogWorkoutView: View {
             .navigationTitle("Log a workout")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { setFocus = false }
+                }
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(saving ? "Saving…" : "Save") { Task { await save() } }.disabled(template == nil || saving)

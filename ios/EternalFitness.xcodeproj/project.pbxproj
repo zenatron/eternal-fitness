@@ -46,6 +46,7 @@
 		E7AF7AAACF7F6331278E27FA /* JSONValue.swift in Sources */ = {isa = PBXBuildFile; fileRef = C110C6839BEFED44F0E6FF6F /* JSONValue.swift */; };
 		EFA9B4DB971DB1B9F29AB40A /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79E1CB7E68C239DAB2674716 /* Session.swift */; };
 		FA0249A1B5DF6C1D9BA650E2 /* SignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BF9564FAB628E4AC0475B85 /* SignInView.swift */; };
+		FE28442AB6DA4DBF854E9720 /* FinishedSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D77ED06B8E8FF146EB958AF /* FinishedSheet.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -79,6 +80,7 @@
 		1103146491D2B5954CB52558 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
 		1B0F821FD42940B17C37BAFA /* ProgressScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressScreen.swift; sourceTree = "<group>"; };
 		1BF17ECA7BADE5A736E0E5EF /* ExerciseDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExerciseDetailView.swift; sourceTree = "<group>"; };
+		1D77ED06B8E8FF146EB958AF /* FinishedSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FinishedSheet.swift; sourceTree = "<group>"; };
 		231E0D020C2531386FFA273A /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		29123E143DE80DBF680C1C7E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		38417BB52A0CF3E59E497532 /* WorkoutActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutActivityAttributes.swift; sourceTree = "<group>"; };
@@ -181,6 +183,7 @@
 			isa = PBXGroup;
 			children = (
 				650B375CF802372A86EB6419 /* ActiveWorkoutView.swift */,
+				1D77ED06B8E8FF146EB958AF /* FinishedSheet.swift */,
 				48AD1F18DE195886E20AA85E /* FinishSheet.swift */,
 				9E586AAB195AFD567CE56E54 /* SetEditSheet.swift */,
 			);
@@ -423,6 +426,7 @@
 				83543C3AFCAE26BF0ACBD392 /* EternalFitnessApp.swift in Sources */,
 				AE5F1DC6C79B01DFC50F68A2 /* ExerciseDetailView.swift in Sources */,
 				7DF21CE477CA093BAF4E96E3 /* FinishSheet.swift in Sources */,
+				FE28442AB6DA4DBF854E9720 /* FinishedSheet.swift in Sources */,
 				ACE5340E4B9299A7FE30F97B /* Format.swift in Sources */,
 				00A5D394C1E2280E35E340ED /* Haptics.swift in Sources */,
 				51A6945AFDBFE4188ADB16DB /* HealthSync.swift in Sources */,

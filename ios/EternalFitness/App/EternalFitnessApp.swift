@@ -69,7 +69,7 @@ struct MainTabs: View {
         .fullScreenCover(isPresented: $showWorkout) {
             ActiveWorkoutView()
         }
-        .sheet(item: Binding(get: { model.workout.lastResult.map(ResultBox.init) }, set: { if $0 == nil { model.workout.lastResult = nil } })) { box in
+        .fullScreenCover(item: Binding(get: { model.workout.lastResult.map(ResultBox.init) }, set: { if $0 == nil { model.workout.lastResult = nil } })) { box in
             FinishedSheet(result: box.result)
         }
         .onOpenURL { url in
