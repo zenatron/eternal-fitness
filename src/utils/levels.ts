@@ -1,12 +1,12 @@
 /*
- * Level N starts at 50·(N−1)² XP, so level N to N+1 costs 100·N − 50.
+ * Level N starts at 15·(N−1)² XP, so level N to N+1 costs 30·N − 15.
  *
  * Against a typical session (100 XP + 10 a set, so ~250) at 3–4 a week:
- * level 5 in the first week or two, 10 in about a month, 20 by month five,
- * 30 in about a year, 50 after two to three years. Early levels come every
- * couple of sessions; by level 30 each one is about three weeks of training.
+ * level 5 after the first workout, 10 in the second week, 20 in about six
+ * weeks, 50 in under a year, 100 after about three. Levels come often, but
+ * the ranks stretch: each one spans more XP than the one before.
  */
-const XP_PER_LEVEL_BASE = 50;
+const XP_PER_LEVEL_BASE = 15;
 
 export function getLevel(points: number): number {
   if (points < 0) return 1;
@@ -51,9 +51,9 @@ export function getLevelProgress(points: number): {
 /**
  * Ranks are metals, in the order of the heat it takes to melt them: a
  * gallium spoon melts in your hand, tungsten holds out past 3,400 °C. A rank
- * is the hardest metal your forge can work so far; each band is at least as
- * long as the last. The last rank is neutron-star matter, which no forge
- * melts at all.
+ * is the hardest metal your forge can work so far; each starts on a round
+ * level and spans at least as many levels as the last. The last rank is
+ * neutron-star matter, which no forge melts at all.
  */
 export interface MetalTier {
   key: string;
@@ -69,18 +69,18 @@ export const METAL_TIERS: readonly MetalTier[] = [
   { key: 'gallium', name: 'Gallium', minLevel: 1, celsius: 30, color: '#C9D1D6' },
   { key: 'bismuth', name: 'Bismuth', minLevel: 3, celsius: 271, color: '#B98FC4' },
   { key: 'lead', name: 'Lead', minLevel: 5, celsius: 327, color: '#6E7378' },
-  { key: 'magnesium', name: 'Magnesium', minLevel: 7, celsius: 650, color: '#DADAD3' },
-  { key: 'aluminium', name: 'Aluminium', minLevel: 10, celsius: 660, color: '#B4B9BE' },
-  { key: 'bronze', name: 'Bronze', minLevel: 13, celsius: 950, color: '#B07A3A' },
-  { key: 'gold', name: 'Gold', minLevel: 16, celsius: 1064, color: '#E0B341' },
-  { key: 'inconel', name: 'Inconel', minLevel: 20, celsius: 1330, color: '#8C8A80' },
-  { key: 'damascus', name: 'Damascus', minLevel: 24, celsius: 1425, color: '#5F6266' },
-  { key: 'titanium', name: 'Titanium', minLevel: 28, celsius: 1668, color: '#7D86B0' },
-  { key: 'iridium', name: 'Iridium', minLevel: 32, celsius: 2446, color: '#DCD8CB' },
-  { key: 'osmium', name: 'Osmium', minLevel: 37, celsius: 3033, color: '#8FA6BF' },
-  { key: 'tungsten', name: 'Tungsten', minLevel: 42, celsius: 3422, color: '#55595E' },
-  { key: 'carbide', name: 'Carbide', minLevel: 48, celsius: 3990, color: '#34363B' },
-  { key: 'neutronium', name: 'Neutronium', minLevel: 55, celsius: null, color: '#E6EEFF' },
+  { key: 'magnesium', name: 'Magnesium', minLevel: 10, celsius: 650, color: '#DADAD3' },
+  { key: 'aluminium', name: 'Aluminium', minLevel: 15, celsius: 660, color: '#B4B9BE' },
+  { key: 'bronze', name: 'Bronze', minLevel: 20, celsius: 950, color: '#B07A3A' },
+  { key: 'gold', name: 'Gold', minLevel: 25, celsius: 1064, color: '#E0B341' },
+  { key: 'inconel', name: 'Inconel', minLevel: 30, celsius: 1330, color: '#8C8A80' },
+  { key: 'damascus', name: 'Damascus', minLevel: 40, celsius: 1425, color: '#5F6266' },
+  { key: 'titanium', name: 'Titanium', minLevel: 50, celsius: 1668, color: '#7D86B0' },
+  { key: 'iridium', name: 'Iridium', minLevel: 60, celsius: 2446, color: '#DCD8CB' },
+  { key: 'osmium', name: 'Osmium', minLevel: 70, celsius: 3033, color: '#8FA6BF' },
+  { key: 'tungsten', name: 'Tungsten', minLevel: 80, celsius: 3422, color: '#55595E' },
+  { key: 'carbide', name: 'Carbide', minLevel: 90, celsius: 3990, color: '#34363B' },
+  { key: 'neutronium', name: 'Neutronium', minLevel: 100, celsius: null, color: '#E6EEFF' },
 ];
 
 export function getMetalTier(level: number): MetalTier {

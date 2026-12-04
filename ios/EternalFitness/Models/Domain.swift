@@ -7,8 +7,8 @@ import Foundation
 // MARK: utils/levels.ts
 
 enum Levels {
-    /// Level N starts at 50·(N−1)² XP: see utils/levels.ts for the pacing.
-    private static let base = 50.0
+    /// Level N starts at 15·(N−1)² XP: see utils/levels.ts for the pacing.
+    private static let base = 15.0
 
     static func level(for points: Int) -> Int {
         guard points >= 0 else { return 1 }
@@ -56,7 +56,7 @@ enum MetalTier: Int, CaseIterable, Identifiable, Comparable {
     }
 
     var minLevel: Int {
-        [1, 3, 5, 7, 10, 13, 16, 20, 24, 28, 32, 37, 42, 48, 55][rawValue]
+        [1, 3, 5, 10, 15, 20, 25, 30, 40, 50, 60, 70, 80, 90, 100][rawValue]
     }
 
     /// The first level of the next rank, if there is one.

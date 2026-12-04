@@ -9,7 +9,7 @@ import {
 } from '@/utils/levels';
 
 /**
- * Levelling is a quadratic curve: level N starts at (N-1)^2 * 50 points.
+ * Levelling is a quadratic curve: level N starts at (N-1)^2 * 15 points.
  * These are worth pinning because the curve is displayed on the profile and on
  * every victory screen, and because points only ever accumulate — a bug here
  * cannot self-correct.
@@ -19,16 +19,17 @@ describe('getLevel', () => {
   test('starts at level 1, not 0', () => {
     expect(getLevel(0)).toBe(1);
     expect(getLevel(1)).toBe(1);
-    expect(getLevel(24)).toBe(1);
+    expect(getLevel(14)).toBe(1);
   });
 
   test('crosses at the documented thresholds', () => {
-    // (N-1)^2 * 50
-    expect(getLevel(50)).toBe(2);
-    expect(getLevel(199)).toBe(2);
-    expect(getLevel(200)).toBe(3);
-    expect(getLevel(450)).toBe(4);
-    expect(getLevel(5000)).toBe(11);
+    // (N-1)^2 * 15
+    expect(getLevel(15)).toBe(2);
+    expect(getLevel(59)).toBe(2);
+    expect(getLevel(60)).toBe(3);
+    expect(getLevel(135)).toBe(4);
+    expect(getLevel(4860)).toBe(19);
+    expect(getLevel(147_015)).toBe(100);
   });
 
   test('never returns below 1, even for negative points', () => {
@@ -64,11 +65,11 @@ describe('getXFForLevel / getLevel round trip', () => {
 
 describe('getXPForNextLevel', () => {
   test('reports the points still needed, not the next threshold', () => {
-    // Level 2 starts at 50, so at 0 points you need 50 more.
-    expect(getXPForNextLevel(0)).toBe(50);
-    expect(getXPForNextLevel(49)).toBe(1);
-    // At exactly 50 you are level 2, and level 3 starts at 200.
-    expect(getXPForNextLevel(50)).toBe(150);
+    // Level 2 starts at 15, so at 0 points you need 15 more.
+    expect(getXPForNextLevel(0)).toBe(15);
+    expect(getXPForNextLevel(14)).toBe(1);
+    // At exactly 15 you are level 2, and level 3 starts at 60.
+    expect(getXPForNextLevel(15)).toBe(45);
   });
 
   test('is always positive', () => {
@@ -80,20 +81,20 @@ describe('getXPForNextLevel', () => {
 
 describe('getLevelProgress', () => {
   test('sits at 0% on a level boundary', () => {
-    const p = getLevelProgress(50);
+    const p = getLevelProgress(15);
     expect(p.currentLevel).toBe(2);
-    expect(p.currentLevelXP).toBe(50);
-    expect(p.nextLevelXP).toBe(200);
+    expect(p.currentLevelXP).toBe(15);
+    expect(p.nextLevelXP).toBe(60);
     expect(p.progressInLevel).toBe(0);
     expect(p.percent).toBe(0);
   });
 
   test('reports partial progress within a level', () => {
-    // Level 2 spans 50..200, so 124 is 74/150 through it.
-    const p = getLevelProgress(124);
+    // Level 2 spans 15..60, so 37 is 22/45 through it.
+    const p = getLevelProgress(37);
     expect(p.currentLevel).toBe(2);
-    expect(p.progressInLevel).toBe(74);
-    expect(p.percent).toBe(Math.round((74 / 150) * 100));
+    expect(p.progressInLevel).toBe(22);
+    expect(p.percent).toBe(Math.round((22 / 45) * 100));
   });
 
   test('percent stays within 0-100 across the range', () => {
@@ -119,11 +120,11 @@ describe('getLevelTitle', () => {
     expect(getLevelTitle(1)).toBe('Gallium');
     expect(getLevelTitle(2)).toBe('Gallium');
     expect(getLevelTitle(3)).toBe('Bismuth');
-    expect(getLevelTitle(10)).toBe('Aluminium');
-    expect(getLevelTitle(19)).toBe('Gold');
-    expect(getLevelTitle(20)).toBe('Inconel');
-    expect(getLevelTitle(54)).toBe('Carbide');
-    expect(getLevelTitle(55)).toBe('Neutronium');
+    expect(getLevelTitle(15)).toBe('Aluminium');
+    expect(getLevelTitle(29)).toBe('Gold');
+    expect(getLevelTitle(30)).toBe('Inconel');
+    expect(getLevelTitle(99)).toBe('Carbide');
+    expect(getLevelTitle(100)).toBe('Neutronium');
     expect(getLevelTitle(999)).toBe('Neutronium');
   });
 
@@ -132,7 +133,8 @@ describe('getLevelTitle', () => {
     expect(getLevelTitle(-5)).toBe('Gallium');
   });
 
-  test('fifteen ranks, each melting hotter and lasting at least as long', () => {
+  test('fifteen ranks on round levels, each melting hotter and spanning at least as many levels', () => {
+    expect(METAL_TIERS.map((t) => t.minLevel)).toEqual([1, 3, 5, 10, 15, 20, 25, 30, 40, 50, 60, 70, 80, 90, 100]);
     expect(METAL_TIERS.length).toBe(15);
     for (let i = 1; i < METAL_TIERS.length; i++) {
       const prev = METAL_TIERS[i - 1].celsius!, cur = METAL_TIERS[i].celsius;
@@ -152,15 +154,24 @@ describe('pacing', () => {
   const perWeek = 3.5 * 250;
   const weeksTo = (level: number) => getXPForLevel(level) / perWeek;
 
-  test('the first workout is a level, but not three', () => {
-    expect(getLevel(250)).toBe(3);
-    expect(getLevel(100)).toBe(2);
+  test('the first workout reaches lead, the third rank', () => {
+    expect(getLevel(250)).toBe(5);
+    expect(getLevelTitle(getLevel(250))).toBe('Lead');
   });
 
-  test('levels come quickly at first and slow down later', () => {
-    expect(weeksTo(10)).toBeLessThan(6);
-    expect(weeksTo(20)).toBeGreaterThan(16);
-    expect(weeksTo(30)).toBeGreaterThan(40);
-    expect(weeksTo(50)).toBeGreaterThan(104);
+  test('levels come often; the top ranks take years', () => {
+    expect(weeksTo(10)).toBeLessThan(2);
+    expect(weeksTo(20)).toBeLessThan(8);
+    expect(weeksTo(50)).toBeGreaterThan(36);
+    expect(weeksTo(100)).toBeGreaterThan(156);
+  });
+
+  test('each rank takes more XP to cross than the one before', () => {
+    let previous = 0;
+    for (let i = 1; i < METAL_TIERS.length; i++) {
+      const span = getXPForLevel(METAL_TIERS[i].minLevel) - getXPForLevel(METAL_TIERS[i - 1].minLevel);
+      expect(span).toBeGreaterThan(previous);
+      previous = span;
+    }
   });
 });
