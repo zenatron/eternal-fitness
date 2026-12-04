@@ -9,6 +9,7 @@ struct SessionDetailView: View {
     @State private var error: Error?
     @State private var editing = false
     @State private var confirmDelete = false
+    @State private var pickingWatch = false
 
     var body: some View {
         Group {
@@ -26,6 +27,11 @@ struct SessionDetailView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button { editing = true } label: { Label("Edit", systemImage: "pencil") }
+                        if HealthSync.shared.isEnabled {
+                            Button { pickingWatch = true } label: {
+                                Label(detail?.healthWorkoutId == nil ? "Link Watch workout…" : "Change Watch workout…", systemImage: "applewatch")
+                            }
+                        }
                         if detail?.healthWorkoutId != nil {
                             Button { Task { await unlink() } } label: { Label("Unlink Watch workout", systemImage: "applewatch.slash") }
                         }
@@ -38,6 +44,9 @@ struct SessionDetailView: View {
                     .accessibilityLabel("More")
                 }
             }
+        }
+        .sheet(isPresented: $pickingWatch) {
+            if let detail { WatchWorkoutPicker(detail: detail) { await load() } }
         }
         .sheet(isPresented: $editing) {
             if let detail { EditSessionView(detail: detail) { await load() } }
@@ -222,6 +231,13 @@ struct EditSessionView: View {
             try await model.api.sendIgnoringResult("PUT", "api/session/\(detail.id)",
                 body: Payload(duration: minutes == loadedMinutes ? Int(detail.duration ?? Double(minutes * 60)) : minutes * 60,
                               notes: notes, completedAt: date, performance: performance))
+            // A corrected time may now line up with a Watch workout. Checked
+            // here because the app-wide check only looks back ten days.
+            if detail.healthWorkoutId == nil {
+                let trained = Double(minutes == loadedMinutes ? Int(detail.duration ?? Double(minutes * 60)) : minutes * 60)
+                await HealthLinker(api: model.api).linkIfRecorded(
+                    sessionId: detail.id, start: date.addingTimeInterval(-max(trained, 300)), end: date)
+            }
             model.historyRevision += 1
             await onSaved()
             await model.loadRecovery()
@@ -387,6 +403,12 @@ struct LogWorkoutView: View {
             model.pointsBefore = model.profile?.points
             model.lastSessionTotals = (Double(minutes * 60), done.reduce(0) { $0 + $1.1 },
                                        template.exercises.reduce(0) { $0 + (perf[$1.id]?.totalVolume ?? 0) })
+            // A past workout logged after the fact: the Watch's copy of it is
+            // likely already in Health.
+            if let id = result.session?.id {
+                await HealthLinker(api: model.api).linkIfRecorded(
+                    sessionId: id, start: date.addingTimeInterval(-Double(max(minutes * 60, 300))), end: date)
+            }
             model.historyRevision += 1
             dismiss()
             await model.loadRecovery()
@@ -395,5 +417,98 @@ struct LogWorkoutView: View {
             try? await Task.sleep(for: .milliseconds(450))
             model.workout.lastResult = result
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+/// Every Health workout from the session's day, to link one by hand. For a
+/// session logged with a rough time, where no overlap could find it.
+struct WatchWorkoutPicker: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let detail: SessionDetail
+    let onLinked: () async -> Void
+
+    @State private var workouts: [ExternalWorkout]?
+    @State private var linking: UUID?
+    @State private var error: String?
+
+    private var finished: Date { detail.completedAt ?? .now }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let workouts {
+                    if workouts.isEmpty {
+                        ContentUnavailableView("No workouts in Health that day", systemImage: "applewatch",
+                                               description: Text("Workouts from the Watch or other apps on \(finished.formatted(.dateTime.weekday(.wide).month().day())) show here."))
+                    } else {
+                        Section {
+                            ForEach(workouts) { w in row(w) }
+                        } footer: {
+                            Text("This session finished at \(finished.formatted(date: .omitted, time: .shortened)). Pick the workout that recorded the same training; its calories and heart rate move to this session.")
+                        }
+                    }
+                } else {
+                    HStack { Spacer(); ProgressView(); Spacer() }
+                }
+                if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
+            }
+            .navigationTitle("Link Watch workout")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .task { await load() }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func row(_ w: ExternalWorkout) -> some View {
+        let current = detail.healthWorkoutId == w.id.uuidString
+        let elsewhere = !current && HealthSync.shared.isLinked(workout: w.id)
+        return Button {
+            Task { await link(w) }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: w.activity.symbol).frame(width: 24).foregroundStyle(.secondary).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(w.title).font(.body.weight(.semibold)).foregroundStyle(.primary)
+                    Text("\(w.start.formatted(date: .omitted, time: .shortened))–\(w.end.formatted(date: .omitted, time: .shortened)) · \(w.source)")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    if current { Text("Linked to this session").font(.caption).foregroundStyle(Theme.success) }
+                    else if elsewhere { Text("Linked to another session").font(.caption).foregroundStyle(.secondary) }
+                }
+                Spacer(minLength: 8)
+                if linking == w.id { ProgressView() }
+                else if let kcal = w.activeCalories {
+                    Text("\(Int(kcal.rounded())) kcal").font(.subheadline.weight(.semibold)).monospacedDigit()
+                }
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(current || elsewhere || linking != nil)
+    }
+
+    private func load() async {
+        let cal = Calendar.current
+        let day = cal.startOfDay(for: finished)
+        // The whole day, with a margin for a late-night session either side of midnight.
+        let found = await HealthSync.shared.externalWorkouts(from: day.addingTimeInterval(-3 * 3600),
+                                                              to: day.addingTimeInterval(27 * 3600))
+        // Nearest the session's finish first.
+        workouts = found.sorted { abs($0.end.timeIntervalSince(finished)) < abs($1.end.timeIntervalSince(finished)) }
+    }
+
+    private func link(_ w: ExternalWorkout) async {
+        linking = w.id
+        defer { linking = nil }
+        do {
+            let outcome = try await HealthLinker(api: model.api).link([(detail.id, w)])
+            if outcome.linked == 0 { error = "That workout is already linked to another session."; return }
+            model.historyRevision += 1
+            await onLinked()
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 }
