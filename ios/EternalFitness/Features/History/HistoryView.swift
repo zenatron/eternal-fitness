@@ -24,10 +24,11 @@ struct HistoryView: View {
                 ForEach(months, id: \.key) { month in
                     let heaviest = month.items.map(\.totalVolume).max() ?? 0
                     Section {
-                        ForEach(month.items) { s in
+                        ForEach(Array(month.items.enumerated()), id: \.element.id) { i, s in
                             NavigationLink(value: s) {
                                 SessionRow(session: s, metric: model.useMetric,
-                                           relative: heaviest > 0 ? s.totalVolume / heaviest : 0)
+                                           relative: heaviest > 0 ? s.totalVolume / heaviest : 0,
+                                           showsDay: i == 0 || !sameDay(month.items[i - 1], s))
                             }
                             .matchedTransitionSource(id: s.id, in: zoom)
                             .listRowBackground(Theme.card)
@@ -102,6 +103,11 @@ struct HistoryView: View {
             reachedEnd = true
         }
     }
+
+    private func sameDay(_ a: SessionSummary, _ b: SessionSummary) -> Bool {
+        guard let x = a.completedAt, let y = b.completedAt else { return false }
+        return Calendar.current.isDate(x, inSameDayAs: y)
+    }
 }
 
 /// The month as a number you can feel: how many sessions and how much you moved.
@@ -130,6 +136,8 @@ struct SessionRow: View {
     let metric: Bool
     /// This session's volume against the month's heaviest, 0…1.
     var relative: Double = 0
+    /// A second workout on the same day leaves the date to the row above, like a calendar.
+    var showsDay = true
 
     var body: some View {
         HStack(spacing: 14) {
@@ -138,6 +146,7 @@ struct SessionRow: View {
                 Text(session.completedAt?.formatted(.dateTime.weekday(.abbreviated)) ?? "").font(.caption2.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
             }
             .frame(width: 40)
+            .opacity(showsDay ? 1 : 0)
             VStack(alignment: .leading, spacing: 3) {
                 Text(session.title).font(.body.weight(.semibold))
                 Text([session.duration.map { Format.duration(seconds: $0) }, Format.count(session.totalSets, "set"),

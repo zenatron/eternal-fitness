@@ -239,6 +239,22 @@ nonisolated struct LastPerformance: Decodable, Hashable, Sendable {
     var bestWeight: Double?
 }
 
+extension LastPerformance {
+    /// "135 lbs × 8, 135 lbs × 8" for lifts; "20 min · 2.1 mi" for cardio.
+    func summary(cardio: Bool, metric: Bool, limit: Int = 4) -> String {
+        let parts = sets.prefix(limit).map { s in
+            if cardio {
+                var bits: [String] = []
+                if let d = s.duration, d > 0 { bits.append(Format.duration(seconds: d)) }
+                if let m = s.distance, m > 0 { bits.append(Format.distance(meters: m, metric: metric)) }
+                return bits.joined(separator: " · ")
+            }
+            return Format.set(weight: s.weight, reps: s.reps, metric: metric)
+        }.filter { !$0.isEmpty }
+        return parts.isEmpty ? "—" : parts.joined(separator: ", ")
+    }
+}
+
 nonisolated struct LastPerformancePayload: Decodable, Sendable {
     var performances: [String: LastPerformance]
 }

@@ -57,7 +57,7 @@ struct SetEditSheet: View {
                             }
                         }
                         if let last = lastTime, !last.sets.isEmpty {
-                            Text("Last time: " + last.sets.prefix(5).map { Format.set(weight: $0.weight, reps: $0.reps, metric: metric) }.joined(separator: ", "))
+                            Text("Last time: " + last.summary(cardio: cardio, metric: metric, limit: 5))
                                 .font(.footnote).foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -71,7 +71,7 @@ struct SetEditSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     if let set, !set.completed {
-                        Button("Done set") {
+                        Button("Log set") {
                             model.workout.toggleComplete(exercise: exercise, setId: setId)
                             dismiss()
                         }

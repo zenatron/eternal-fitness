@@ -7,6 +7,7 @@ struct TemplateDetailView: View {
     let openWorkout: () -> Void
 
     @State private var editing = false
+    @State private var confirmingDelete = false
     @State private var starting = false
     @State private var startError: String?
     @State private var lastTime: [String: LastPerformance] = [:]
@@ -73,7 +74,7 @@ struct TemplateDetailView: View {
                     }
                 } footer: {
                     if let last = lastTime[ex.exerciseKey] ?? lastTime[ex.name], let best = last.bestWeight, best > 0 {
-                        Text("Last time \(Format.relative(last.performedAt).lowercased()): best \(Format.weight(best, metric: model.useMetric))")
+                        Text("Last time \(lastWhen(last.performedAt)): best \(Format.weight(best, metric: model.useMetric))")
                     }
                 }
                 .listRowBackground(Theme.card)
@@ -103,11 +104,18 @@ struct TemplateDetailView: View {
                     Button { Task { await model.toggleFavorite(t) } } label: {
                         Label(t.favorite ? "Unfavorite" : "Favorite", systemImage: t.favorite ? "star.slash" : "star")
                     }
+                    Divider()
+                    Button(role: .destructive) { confirmingDelete = true } label: { Label("Delete", systemImage: "trash") }
                 } label: { Image(systemName: "ellipsis") }
                 .accessibilityLabel("More")
             }
         }
         .sheet(isPresented: $editing) { TemplateEditor(template: t) }
+        .confirmationDialog("Delete \(t.name)?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+            Button("Delete workout", role: .destructive) { Task { await delete(t) } }
+        } message: {
+            Text("Workouts you've already done with it stay in your history.")
+        }
         .alert("Couldn't start", isPresented: Binding(get: { startError != nil }, set: { if !$0 { startError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(startError ?? "") }
@@ -125,6 +133,12 @@ struct TemplateDetailView: View {
         return reps == "1" ? "1 rep" : "\(reps) reps"
     }
 
+    /// "today" and "yesterday" sit mid-sentence; a weekday or a date keeps its capital.
+    private func lastWhen(_ date: Date?) -> String {
+        let r = Format.relative(date)
+        return r == "Today" || r == "Yesterday" ? r.lowercased() : "on " + r
+    }
+
     private func start(_ t: WorkoutTemplate) async {
         starting = true
         defer { starting = false }
@@ -134,6 +148,13 @@ struct TemplateDetailView: View {
         } catch {
             startError = error.localizedDescription
         }
+    }
+
+    private func delete(_ t: WorkoutTemplate) async {
+        dismiss()
+        model.templates.removeAll { $0.id == t.id }
+        try? await model.api.sendIgnoringResult("DELETE", "api/template/\(t.id)")
+        await model.loadTemplates()
     }
 
     private func loadLastTime() async {

@@ -29,6 +29,7 @@ struct SessionDetailView: View {
                         if let d = detail {
                             ShareLink(item: shareText(d)) { Label("Share", systemImage: "square.and.arrow.up") }
                         }
+                        Divider()
                         Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
                     } label: { Image(systemName: "ellipsis") }
                     .accessibilityLabel("More")
@@ -58,7 +59,7 @@ struct SessionDetailView: View {
                     HStack {
                         Figure(value: d.duration.map { Format.clock(seconds: Int($0)) } ?? "—", label: "time")
                         Figure(value: "\(d.totalSets)", label: d.totalSets == 1 ? "set" : "sets")
-                        Figure(value: Format.compact(d.totalVolume), label: Format.unit(model.useMetric))
+                        Figure(value: Format.volumeFigure(d.totalVolume), label: Format.unit(model.useMetric))
                     }
                     if let notes = d.notes, !notes.isEmpty, !notes.hasPrefix("seed:") {
                         Text(notes).font(.body).foregroundStyle(Color(.label))
@@ -139,6 +140,8 @@ struct EditSessionView: View {
 
     @State private var date = Date.now
     @State private var minutes = 60
+    /// The minutes as loaded: unless the stepper moves, the exact seconds go back untouched.
+    @State private var loadedMinutes = 60
     @State private var notes = ""
     @State private var performance: [String: ExercisePerformance] = [:]
     @State private var saving = false
@@ -168,7 +171,8 @@ struct EditSessionView: View {
         }
         .onAppear {
             date = detail.completedAt ?? .now
-            minutes = max(1, Int((detail.duration ?? 3600) / 60))
+            minutes = max(1, Int(((detail.duration ?? 3600) / 60).rounded()))
+            loadedMinutes = minutes
             notes = detail.notes ?? ""
             performance = detail.performanceData?.performance ?? [:]
         }
@@ -180,7 +184,8 @@ struct EditSessionView: View {
         struct Payload: Encodable { let duration: Int; let notes: String; let completedAt: Date; let performance: [String: ExercisePerformance] }
         do {
             try await model.api.sendIgnoringResult("PUT", "api/session/\(detail.id)",
-                body: Payload(duration: minutes * 60, notes: notes, completedAt: date, performance: performance))
+                body: Payload(duration: minutes == loadedMinutes ? Int(detail.duration ?? Double(minutes * 60)) : minutes * 60,
+                              notes: notes, completedAt: date, performance: performance))
             model.historyRevision += 1
             await onSaved()
             await model.loadRecovery()
@@ -199,9 +204,18 @@ struct PerformanceEditor: View {
         ForEach(exercises, id: \.id) { ex in
             if let perf = performance[ex.id] {
                 let cardio = model.exercise(perf.exerciseKey)?.isCardio ?? false
-                Section(ex.name) {
+                Section {
                     ForEach(perf.sets.indices, id: \.self) { i in
                         CompactSetEditor(set: binding(ex.id, i), index: i, cardio: cardio, metric: model.useMetric)
+                            // The fields are boxes already; a hairline under half of each row only adds noise.
+                            .listRowSeparator(.hidden)
+                    }
+                } header: {
+                    // The fields carry no unit, so the header does.
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(ex.name)
+                        Spacer()
+                        Text(cardio ? "minutes" : "\(Format.unit(model.useMetric)) × reps").font(.caption)
                     }
                 }
             }

@@ -46,9 +46,11 @@ struct ExerciseDetailView: View {
         if let r = h.personalRecords {
             Card {
                 HStack {
-                    if let e = r.maxOneRepMax { Figure(value: Format.number(e.value, maxFraction: 0), label: "best e1RM (\(Format.unit(metric)))") }
-                    if let w = r.maxWeight { Figure(value: Format.number(w.value), label: "heaviest\(w.reps.map { " × \($0)" } ?? "")") }
-                    if let v = r.maxVolume { Figure(value: Format.compact(v.value), label: "best volume") }
+                    // Every figure is in the same unit, so it is said once per label the same way.
+                    let u = Format.unit(metric)
+                    if let e = r.maxOneRepMax { Figure(value: Format.number(e.value, maxFraction: 0), label: "best e1RM, \(u)") }
+                    if let w = r.maxWeight { Figure(value: Format.number(w.value), label: "heaviest, \(u)\(w.reps.map { " × \($0)" } ?? "")") }
+                    if let v = r.maxVolume { Figure(value: Format.volumeFigure(v.value), label: "best volume, \(u)") }
                 }
             }
         }
@@ -206,12 +208,21 @@ private struct AchievementRow: View {
                         .font(.caption2.weight(.bold))
                         .padding(.horizontal, 6).padding(.vertical, 2)
                         .background(tierColor.opacity(0.2), in: .capsule)
-                        .foregroundStyle(tierColor)
+                        // Pale metals on their own tint fall near 2:1; pulled toward the
+                        // label colour they still read as the medal and clear 4.5:1.
+                        .foregroundStyle(tierColor.mix(with: Color(.label), by: 0.45))
                 }
                 Text(metric ? achievement.description : (achievement.imperialDescription ?? achievement.description))
                     .font(.caption).foregroundStyle(.secondary)
                 if !achievement.isUnlocked, let pct = achievement.progressPercentage {
-                    ProgressView(value: min(100, pct), total: 100)
+                    // A percentage, not "14 of 25": volume goals are stored in one unit
+                    // and described in another, so a count could disagree with the text above.
+                    HStack(spacing: 8) {
+                        ProgressView(value: min(100, pct), total: 100)
+                        Text(Format.percent(min(100, pct) / 100, signed: false))
+                            .font(.caption2.weight(.semibold)).monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
             Spacer()

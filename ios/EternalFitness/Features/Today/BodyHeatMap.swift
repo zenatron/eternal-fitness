@@ -221,13 +221,13 @@ enum Forge {
 struct HeatLegend: View {
     var body: some View {
         HStack(spacing: 8) {
-            Text("Rested")
+            Text("Rested").fixedSize()
             LinearGradient(
                 colors: stride(from: 0.0, through: 1.0, by: 0.05).map(Forge.ramp),
                 startPoint: .leading, endPoint: .trailing)
                 .frame(height: 6)
                 .clipShape(.capsule)
-            Text("Just worked")
+            Text("Just worked").fixedSize()
         }
         .font(.caption2)
         .foregroundStyle(.secondary)

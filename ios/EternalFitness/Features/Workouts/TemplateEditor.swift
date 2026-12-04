@@ -245,7 +245,7 @@ struct TemplateEditor: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.name).font(.title3.weight(.bold)).foregroundStyle(Color(.label))
                     let sub = [item.subtitle, item.perSide ? "weight per side" : ""].filter { !$0.isEmpty }.joined(separator: " · ")
-                    if !sub.isEmpty { Text(sub).font(.caption).foregroundStyle(.secondary) }
+                    if !sub.isEmpty { Text(sub).font(.caption).foregroundStyle(Color(.secondaryLabel)) }
                 }
                 Spacer()
                 Menu {
@@ -551,24 +551,43 @@ struct ExercisePicker: View {
         }
     }
 
+    /// What the person already trains, so the usual lifts are one tap away
+    /// instead of a scroll through the whole library.
+    private var yours: [LibraryExercise] {
+        guard query.isEmpty, muscle == nil else { return [] }
+        let keys = Set(model.templates.flatMap { $0.exercises.map(\.exerciseKey) })
+        return model.library.filter { keys.contains($0.key) }.sorted { $0.name < $1.name }
+    }
+
+    private func row(_ ex: LibraryExercise) -> some View {
+        Button {
+            onPick(ex)
+            dismiss()
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(ex.name).foregroundStyle(.primary)
+                Text((ex.muscles.prefix(2) + ex.equipment.prefix(1)).joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+        }
+        // A list of names, not a list of amber buttons: the row is the target.
+        .buttonStyle(.plain)
+        .listRowBackground(Theme.card)
+    }
+
     var body: some View {
         NavigationStack {
-            List(results) { ex in
-                Button {
-                    onPick(ex)
-                    dismiss()
-                } label: {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(ex.name).foregroundStyle(.primary)
-                        Text((ex.muscles.prefix(2) + ex.equipment.prefix(1)).joined(separator: " · "))
-                            .font(.caption).foregroundStyle(.secondary)
+            List {
+                if !yours.isEmpty {
+                    Section("From your workouts") {
+                        ForEach(yours) { row($0) }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(.rect)
                 }
-                // A list of names, not a list of amber buttons: the row is the target.
-                .buttonStyle(.plain)
-                .listRowBackground(Theme.card)
+                Section(yours.isEmpty ? "" : "All exercises") {
+                    ForEach(results) { row($0) }
+                }
             }
             .scrollContentBackground(.hidden)
             .background(Theme.background)

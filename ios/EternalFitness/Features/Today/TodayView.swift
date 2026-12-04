@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct TodayView: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(AppModel.self) private var model
     let openWorkout: () -> Void
 
@@ -165,9 +166,13 @@ struct TodayView: View {
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Text("\(Int((best.score * 100).rounded()))%")
-                            .font(.figure(.title2)).monospacedDigit()
-                            .accessibilityLabel("\(Int((best.score * 100).rounded())) percent recovered")
+                        VStack(alignment: .trailing, spacing: 0) {
+                            Text("\(Int((best.score * 100).rounded()))%")
+                                .font(.figure(.title2)).monospacedDigit()
+                            Text("ready").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(Int((best.score * 100).rounded())) percent recovered")
                     }
                     if !best.tired.isEmpty {
                         Label("\(listJoin(best.tired.map(\.label))) still recovering", systemImage: "thermometer.high")
@@ -183,17 +188,29 @@ struct TodayView: View {
                     .foregroundStyle(model.accent.onAccent)
                     .controlSize(.large)
                     .disabled(starting != nil)
-                    HStack(alignment: .firstTextBaseline) {
-                        if model.suggestions.count > 1 {
-                            Text("Then: " + model.suggestions.dropFirst().prefix(2).map { "\($0.template.name) (\(Int(($0.score * 100).rounded()))%)" }.joined(separator: ", "))
-                                .font(.footnote).foregroundStyle(.secondary)
+                    // The runners-up and an empty start, one tap away but out of the way:
+                    // a row of percentages to compare read like a spreadsheet.
+                    Menu {
+                        ForEach(model.suggestions.dropFirst().prefix(4), id: \.template.id) { s in
+                            Button {
+                                Task { await start(s.template) }
+                            } label: {
+                                Text(s.template.name)
+                                Text("\(Int((s.score * 100).rounded()))% ready")
+                            }
                         }
-                        Spacer(minLength: 8)
-                        Button("Start empty") { Task { await startEmpty() } }
-                            .font(.footnote.weight(.semibold))
-                            .disabled(starting != nil)
-                            .accessibilityHint("Start a workout with no plan and add exercises as you go")
+                        if model.suggestions.count > 1 { Divider() }
+                        Button { Task { await startEmpty() } } label: {
+                            Label("Empty workout", systemImage: "plus")
+                        }
+                    } label: {
+                        Text("Something else").font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(.rect)
                     }
+                    .buttonStyle(.borderless)
+                    .disabled(starting != nil)
+                    .accessibilityHint("Start another workout or an empty one")
                 }
             }
         } else {
@@ -344,10 +361,19 @@ struct TodayView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(item.title).font(.body.weight(.medium)).foregroundStyle(.primary)
-                                Text(Format.relative(item.completedAt)).font(.footnote).foregroundStyle(.secondary)
+                                // At accessibility sizes the volume joins the date line,
+                                // so the name keeps the full width instead of wrapping word by word.
+                                if typeSize.isAccessibilitySize {
+                                    Text([Format.relative(item.completedAt), item.volumeLabel].compactMap { $0 }.joined(separator: " · "))
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                } else {
+                                    Text(Format.relative(item.completedAt)).font(.footnote).foregroundStyle(.secondary)
+                                }
                             }
                             Spacer()
-                            if let v = item.volumeLabel { Text(v).font(.subheadline).foregroundStyle(.secondary).monospacedDigit() }
+                            if !typeSize.isAccessibilitySize, let v = item.volumeLabel {
+                                Text(v).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                            }
                             Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                         }
                         .padding(.horizontal, 16)

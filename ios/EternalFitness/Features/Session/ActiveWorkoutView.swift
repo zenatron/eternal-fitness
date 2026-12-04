@@ -41,7 +41,8 @@ struct ActiveWorkoutView: View {
             .sheet(item: $editing) { ref in
                 if let ex = workout.active?.template.exercises.first(where: { $0.id == ref.exerciseId }) {
                     SetEditSheet(exercise: ex, setId: ref.setId, lastTime: lastTime[ex.exerciseKey])
-                        .presentationDetents([.medium, .large])
+                        // Tall enough for weight, reps, effort and the 1RM line; medium cut that line in half.
+                        .presentationDetents([.fraction(0.72), .large])
                         // Numbers are being read mid-set; the Finish button glowing through glass hurts that.
                         .presentationBackground(Theme.background)
                 }
@@ -53,7 +54,7 @@ struct ActiveWorkoutView: View {
                 // An empty-start workout has a choice to make here (save it as a
                 // workout?), so it opens tall enough to show it.
                 FinishSheet { dismiss() }
-                    .presentationDetents(workout.isAdhoc ? [.large] : [.medium, .large])
+                    .presentationDetents(workout.isAdhoc ? [.large] : [.fraction(0.72), .large])
                     .presentationBackground(Theme.background)
             }
             .sheet(item: $notesFor) { ex in
@@ -169,7 +170,7 @@ struct ActiveWorkoutView: View {
                 }
                 .buttonStyle(.plain)
                 Spacer()
-                Text("\(doneCount)/\(perf.sets.count)").font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+                Text("\(doneCount)/\(perf.sets.count)").font(.subheadline).monospacedDigit().foregroundStyle(Color(.secondaryLabel))
                 Menu {
                     Button { notesFor = ex } label: { Label(perf.exerciseNotes == nil ? "Add note" : "Edit note", systemImage: "note.text") }
                     if (workout.active?.template.exercises.count ?? 0) > 1 {
@@ -183,10 +184,8 @@ struct ActiveWorkoutView: View {
             .textCase(nil)
         } footer: {
             VStack(alignment: .leading, spacing: 2) {
-                if let last = lastTime[ex.exerciseKey], let first = last.sets.first {
-                    Text("Last time: " + (cardio
-                        ? (first.duration.map { Format.duration(seconds: $0) } ?? "—")
-                        : last.sets.prefix(4).map { Format.set(weight: $0.weight, reps: $0.reps, metric: model.useMetric) }.joined(separator: ", ")))
+                if let last = lastTime[ex.exerciseKey], !last.sets.isEmpty {
+                    Text("Last time: " + last.summary(cardio: cardio, metric: model.useMetric))
                 }
                 if let note = perf.exerciseNotes { Text(note).italic() }
             }
@@ -261,12 +260,20 @@ struct WorkoutHeader: View {
             HStack {
                 Text("\(t.done) of \(t.total) sets")
                 Spacer()
-                Text(Format.volume(t.volume, metric: model.useMetric))
+                // A run or a ride lifts nothing; "0 lbs" there reads as a fault.
+                if !allCardio { Text(Format.volume(t.volume, metric: model.useMetric)) }
             }
             .font(.subheadline)
             .foregroundStyle(.secondary)
             .monospacedDigit()
         }
+    }
+}
+
+private extension WorkoutHeader {
+    var allCardio: Bool {
+        guard let exercises = model.workout.active?.template.exercises, !exercises.isEmpty else { return false }
+        return exercises.allSatisfy { model.exercise($0.exerciseKey)?.isCardio ?? false }
     }
 }
 
@@ -308,10 +315,10 @@ struct SetRow: View {
             Button(action: onEdit) {
                 HStack(spacing: 6) {
                     Text(valueText)
-                        .font(.figure(.title2, weight: .bold))
+                        .font(isEmpty ? .body : .figure(.title2, weight: .bold))
                         .monospacedDigit()
                         .strikethrough(set.isSkipped)
-                        .foregroundStyle(set.isSkipped ? .secondary : .primary)
+                        .foregroundStyle(set.isSkipped || isEmpty ? .secondary : .primary)
                     if let rpe = set.actualRpe {
                         Text("RPE \(Format.number(rpe))").font(.caption).foregroundStyle(.secondary)
                     }
@@ -346,12 +353,14 @@ struct SetRow: View {
         }
     }
 
+    private var isEmpty: Bool { cardio && set.actualDuration == nil && (set.actualDistance ?? 0) <= 0 }
+
     private var valueText: String {
         if cardio {
             var parts: [String] = []
             if let d = set.actualDuration { parts.append(Format.duration(seconds: d)) }
             if let m = set.actualDistance, m > 0 { parts.append(Format.distance(meters: m, metric: metric)) }
-            return parts.isEmpty ? "—" : parts.joined(separator: " · ")
+            return parts.isEmpty ? "Add time" : parts.joined(separator: " · ")
         }
         return Format.set(weight: set.actualWeight, reps: set.actualReps, metric: metric)
     }
@@ -396,6 +405,9 @@ struct RestBar: View {
                 .buttonBorderShape(.capsule)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
+                // Read mid-set over big exercise titles: the glass carries the page colour
+                // so what scrolls beneath can't compete with the countdown.
+                .background(Theme.background.opacity(0.82), in: .rect(cornerRadius: 24, style: .continuous))
                 .glassEffect(.regular, in: .rect(cornerRadius: 24, style: .continuous))
                 .sensoryFeedback(.selection, trigger: restTaps)
                 .onChange(of: remaining <= 0) { _, done in if done { workout.restFinished() } }
@@ -440,6 +452,10 @@ struct WorkoutAccessory: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Open workout in progress")
+        // The accessory's height is the system's, like the tab bar's, so its text
+        // stops growing where the tab bar's does; VoiceOver still hears all of it.
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+        .accessibilityLabel("Open \(workout.active?.templateName ?? "workout"), in progress")
+        .accessibilityValue(workout.nextUp.map { "Next: \($0.exercise.name)" } ?? "")
     }
 }

@@ -16,6 +16,8 @@ final class AppModel {
     /// The muscles the workout just finished worked, as heat, for the "saved" screen.
     /// Captured before finishing clears the session.
     var lastSessionHeat: [BodyRegion: RegionRecovery] = [:]
+    /// What the finished workout added up to, read before finishing clears it.
+    var lastSessionTotals: (seconds: Double, sets: Int, volume: Double)?
     private(set) var libraryByKey: [String: LibraryExercise] = [:]
     var recovery: [BodyRegion: RegionRecovery] = [:]
     var accent: AccentTheme = .forge

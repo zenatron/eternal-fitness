@@ -63,7 +63,7 @@ private struct OverviewSection: View {
                     Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 14) {
                         GridRow {
                             metric("\(Int(report.summary.workouts.value))", "workouts", report.summary.workouts)
-                            metric(Format.compact(report.summary.volume.value), Format.unit(model.useMetric), report.summary.volume)
+                            metric(Format.volumeFigure(report.summary.volume.value), Format.unit(model.useMetric), report.summary.volume)
                         }
                         GridRow {
                             metric(Format.number(report.summary.hours.value), "hours", report.summary.hours)
@@ -203,7 +203,7 @@ private struct TrendRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(trend.name).font(.body.weight(.semibold)).foregroundStyle(.primary)
                 HStack(spacing: 8) {
-                    Text("e1RM \(Format.weight(trend.current, metric: metric))").monospacedDigit()
+                    Text("e1RM \(Format.number(trend.current, maxFraction: 0)) \(Format.unit(metric))").monospacedDigit()
                     if let pw = trend.perWeek, abs(pw) >= 0.1 {
                         Text("\(pw > 0 ? "+" : "")\(Format.number(pw))/wk").monospacedDigit()
                     }
@@ -243,18 +243,8 @@ private struct MusclesSection: View {
                         Text("Hard sets per week").font(.headline)
                         Text("Averaged over the last four weeks. The shaded band is the commonly cited 10–20 sets for growth.")
                             .font(.footnote).foregroundStyle(.secondary)
-                        Chart {
-                            RectangleMark(xStart: .value("lo", 10), xEnd: .value("hi", 20))
-                                .foregroundStyle(.quaternary)
-                            ForEach(insights.regions.sorted { $0.recentSetsPerWeek > $1.recentSetsPerWeek }) { r in
-                                BarMark(x: .value("Sets", r.recentSetsPerWeek), y: .value("Muscle", r.label))
-                                    .foregroundStyle(model.accent.color)
-                                    .annotation(position: .trailing) {
-                                        Text(Format.number(r.recentSetsPerWeek)).font(.caption2).foregroundStyle(.secondary)
-                                    }
-                            }
-                        }
-                        .frame(height: CGFloat(max(insights.regions.count, 1)) * 30 + 30)
+                        SetsPerWeekBars(regions: insights.regions.sorted { $0.recentSetsPerWeek > $1.recentSetsPerWeek },
+                                        color: model.accent.color)
                     }
                 }
                 Card(padding: 0) {
@@ -346,5 +336,62 @@ private struct RecordsSection: View {
         list = model.api.cached("api/personal-records") ?? list
         do { list = try await model.api.get("api/personal-records"); error = nil }
         catch { if list == nil { self.error = error } }
+    }
+}
+
+/// Hard sets per muscle as plain rows: the name in its own column, the bar,
+/// the figure. Swift Charts laid the names over the bars at this width, and a
+/// row per muscle reads like a training log anyway. The 10–20 band runs
+/// through every row so each bar can be judged against it.
+private struct SetsPerWeekBars: View {
+    let regions: [StrengthInsights.RegionTrend]
+    let color: Color
+
+    var body: some View {
+        let scale = max(22, (regions.map(\.recentSetsPerWeek).max() ?? 0) * 1.1)
+        VStack(spacing: 0) {
+            ForEach(regions) { r in
+                HStack(spacing: 10) {
+                    Text(r.label)
+                        .font(.subheadline)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .frame(width: 92, alignment: .leading)
+                    GeometryReader { geo in
+                        let w = geo.size.width
+                        ZStack(alignment: .leading) {
+                            Rectangle().fill(color.opacity(0.13))
+                                .frame(width: w * 10 / scale)
+                                .offset(x: w * 10 / scale)
+                            Capsule().fill(color)
+                                .frame(width: max(3, w * min(r.recentSetsPerWeek, scale) / scale), height: 10)
+                        }
+                        .frame(maxHeight: .infinity, alignment: .leading)
+                    }
+                    Text(Format.number(r.recentSetsPerWeek))
+                        .font(.caption).monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .frame(width: 30, alignment: .trailing)
+                }
+                .frame(height: 28)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(r.label), \(Format.number(r.recentSetsPerWeek)) hard sets a week")
+            }
+            // The band's edges, under the last row.
+            HStack(spacing: 10) {
+                Color.clear.frame(width: 92, height: 1)
+                GeometryReader { geo in
+                    let w = geo.size.width
+                    ForEach([10.0, 20.0], id: \.self) { mark in
+                        Text(Format.number(mark))
+                            .font(.caption2).monospacedDigit().foregroundStyle(.secondary)
+                            .fixedSize()
+                            .position(x: w * mark / scale, y: 8)
+                    }
+                }
+                Color.clear.frame(width: 30, height: 1)
+            }
+            .frame(height: 16)
+            .accessibilityHidden(true)
+        }
     }
 }

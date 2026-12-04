@@ -152,7 +152,7 @@ struct TemplateRow: View {
                                 .accessibilityLabel("Favorite")
                         }
                     }
-                    Text("\(Format.count(template.exerciseCount, "exercise")) · \(Format.count(template.setCount, "set")) · ~\(Int(template.estimatedDuration)) min")
+                    Text("\(Format.count(template.exerciseCount, "exercise")) · \(Format.count(template.setCount, "set")) · about \(Int(template.estimatedDuration)) min")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)

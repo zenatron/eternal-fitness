@@ -37,6 +37,12 @@ enum Format {
         value.formatted(.number.notation(.compactName).precision(.fractionLength(0...1))).lowercased()
     }
 
+    /// A volume as a big figure, unit in its label: whole up to 10k ("4,050"),
+    /// shortened past it ("14.2k"), the same cut-off `volume` uses in running text.
+    static func volumeFigure(_ value: Double) -> String {
+        value < 10_000 ? number(value, maxFraction: 0) : compact(value)
+    }
+
     static func duration(seconds: Double) -> String {
         let s = Int(seconds.rounded())
         let h = s / 3600, m = (s % 3600) / 60

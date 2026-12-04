@@ -44,7 +44,7 @@ struct ProfileView: View {
                                            dismiss: { health.markHeightSeen() })
                         }
                     } header: {
-                        Text("Body").foregroundStyle(Color(.label))
+                        Text("Body")
                     }
                 }
 
@@ -101,7 +101,7 @@ struct ProfileView: View {
                     LabeledContent("Server", value: model.session.serverURL?.host() ?? "—")
                     Button("Sign out", role: .destructive) { confirmSignOut = true }
                 } footer: {
-                    Text("Eternal for iOS \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
+                    Text("Eternal for iOS \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))")
                 }
             }
             .scrollContentBackground(.hidden)
@@ -141,7 +141,7 @@ struct ProfileView: View {
                 Button("Allow reading weight and height") { Task { await health.connect() } }
             }
         } header: {
-            Text("Apple Health").foregroundStyle(Color(.label))
+            Text("Apple Health")
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Saves each finished workout to Health, with its time and cardio distance. Reads your weight and height, and shows workouts from other apps on Today.")
@@ -212,8 +212,13 @@ struct EditProfileView: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Name", text: $name).textContentType(.name)
-                    TextField("Age", value: $age, format: .number).keyboardType(.numberPad)
+                    // Labelled like the rows below: a bare "30" doesn't say it's an age.
+                    LabeledContent("Name") {
+                        TextField("Your name", text: $name).textContentType(.name).multilineTextAlignment(.trailing)
+                    }
+                    LabeledContent("Age") {
+                        TextField("—", value: $age, format: .number).keyboardType(.numberPad).multilineTextAlignment(.trailing)
+                    }
                     Picker("Gender", selection: $gender) {
                         Text("Not set").tag("")
                         Text("Female").tag("female")
@@ -222,8 +227,26 @@ struct EditProfileView: View {
                     }
                 }
                 Section {
-                    LabeledContent("Height (\(metric ? "cm" : "in"))") {
-                        TextField("—", value: $height, format: .number).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                    if metric {
+                        LabeledContent("Height (cm)") {
+                            TextField("—", value: $height, format: .number).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                        }
+                    } else {
+                        // Nobody knows their height as "70 in": feet and inches, as it's said.
+                        LabeledContent("Height") {
+                            HStack(spacing: 4) {
+                                Picker("Feet", selection: feet) {
+                                    Text("—").tag(Int?.none)
+                                    ForEach(3...7, id: \.self) { Text("\($0) ft").tag(Int?.some($0)) }
+                                }
+                                Picker("Inches", selection: inches) {
+                                    ForEach(0...11, id: \.self) { Text("\($0) in").tag($0) }
+                                }
+                                .disabled(height == nil)
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                        }
                     }
                     LabeledContent("Weight (\(Format.unit(metric)))") {
                         TextField("—", value: $weight, format: .number).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
@@ -255,6 +278,25 @@ struct EditProfileView: View {
             height = p.height
             weight = p.weight
             goal = p.weightGoal
+        }
+    }
+
+    private var feet: Binding<Int?> {
+        Binding {
+            height.map { Int(($0 / 12).rounded(.down)) }
+        } set: { ft in
+            guard let ft else { height = nil; return }
+            let inch = height.map { Int($0.rounded()) % 12 } ?? 0
+            height = Double(ft * 12 + inch)
+        }
+    }
+
+    private var inches: Binding<Int> {
+        Binding {
+            height.map { Int($0.rounded()) % 12 } ?? 0
+        } set: { inch in
+            let ft = height.map { Int(($0 / 12).rounded(.down)) } ?? 5
+            height = Double(ft * 12 + inch)
         }
     }
 

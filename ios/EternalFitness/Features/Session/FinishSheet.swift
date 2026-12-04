@@ -21,7 +21,10 @@ struct FinishSheet: View {
                     HStack {
                         Figure(value: Format.clock(seconds: Int(workout.elapsed())), label: "time")
                         Figure(value: "\(t.done)", label: t.done == 1 ? "set" : "sets")
-                        Figure(value: Format.compact(t.volume), label: Format.unit(model.useMetric))
+                        if t.volume > 0 {
+                            Figure(value: Format.volumeFigure(t.volume),
+                                   label: Format.unit(model.useMetric))
+                        }
                     }
                     .listRowBackground(Color.clear)
                 }
@@ -51,6 +54,7 @@ struct FinishSheet: View {
                 }
             }
             .scrollContentBackground(.hidden)
+            .listSectionSpacing(.compact)
             .background(Theme.background)
             .navigationTitle("Finish workout")
             .navigationBarTitleDisplayMode(.inline)
@@ -123,6 +127,8 @@ struct FinishSheet: View {
         // Read the session before finishing clears it.
         let template = saveAsTemplate ? draftFromSession() : nil
         model.lastSessionHeat = sessionHeat()
+        let t = model.workout.totals
+        model.lastSessionTotals = (model.workout.elapsed(), t.done, t.volume)
         let result = await model.workout.finish(notes: notes)
         if let template, !template.exercises.isEmpty {
             try? await model.api.sendIgnoringResult("POST", "api/template/create", body: template)
@@ -165,6 +171,17 @@ struct FinishedSheet: View {
                                 .contentTransition(.numericText(value: shownXP))
                                 .monospacedDigit()
                             Text("Saved to your history.").foregroundStyle(.secondary)
+                        }
+                    }
+
+                    if let totals = model.lastSessionTotals {
+                        HStack {
+                            Figure(value: Format.duration(seconds: totals.seconds), label: "time")
+                            Figure(value: "\(totals.sets)", label: totals.sets == 1 ? "set" : "sets")
+                            if totals.volume > 0 {
+                                Figure(value: Format.volumeFigure(totals.volume),
+                                       label: Format.unit(model.useMetric) + " lifted")
+                            }
                         }
                     }
 

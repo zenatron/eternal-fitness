@@ -94,9 +94,12 @@ private struct CrewRow: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Text(Format.compact(Double(entry.points)))
-                .font(.figure(.headline))
-                .monospacedDigit()
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(Format.compact(Double(entry.points)))
+                    .font(.figure(.headline))
+                    .monospacedDigit()
+                Text("XP").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+            }
         }
         .padding(.vertical, 2)
         .accessibilityElement(children: .combine)
