@@ -2,8 +2,10 @@ import {NextRequest} from 'next/server';
 import { ADHOC_TEMPLATE_ID } from '@/lib/adhoc';
 import { getUserId } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { workoutSessions, userStats } from '@/lib/db/schema';
-import { eq } from 'drizzle-orm';
+import { workoutSessions, workoutTemplates } from '@/lib/db/schema';
+import { getActiveWorkout } from '@/lib/workout/activeWorkout';
+import { and, eq } from 'drizzle-orm';
+import { boundedAny, MAX_ACTIVE_SESSION_JSON_BYTES } from '@/lib/validation/activeSession';
 import { getUserTimeZone } from '@/lib/userTimeZone';
 import {
   computeStreakFromHistory,
@@ -16,9 +18,7 @@ import {
 } from '@/types/workout';
 import { calculateSessionMetrics, convertExerciseProgressToPerformance } from '@/utils/workoutJsonUtils';
 import { recomputePerformanceVolume } from '@/lib/volume';
-import { updateUserAchievements, updateUniqueExercisesCount } from '@/lib/achievements';
-import { processWorkoutSessionPRs } from '@/utils/personalRecords';
-import { awardWorkoutXP } from '@/lib/xp';
+import { grantCompletionRewards } from '@/lib/workout/rewards';
 import {
   findIdempotentResponse,
   claimIdempotencyKey,
@@ -31,11 +31,39 @@ import { errorResponse, successResponse } from '@/lib/api/response';
 
 const ENDPOINT = 'session/active/complete';
 
+/**
+ * The finishing device's own copy of the workout.
+ *
+ * Without it the server completes whatever it last stored, so the phone had to
+ * PATCH first — and when the server held no active session (discarded or
+ * finished elsewhere, or a lost response) the phone could not tell "already
+ * saved" from "never saved" and dropped its sets either way. With it, the
+ * workout the person is holding is what gets saved; the idempotency key still
+ * stops a genuine repeat from saving twice.
+ */
+const snapshotSchema = z
+  .object({
+    templateId: z.string().min(1).max(200),
+    templateName: z.string().max(200),
+    startedAt: z.string().datetime({ offset: true }).optional(),
+    originalTemplate: boundedAny(),
+    modifiedTemplate: boundedAny().nullish(),
+    performance: z.record(boundedAny()),
+    sessionNotes: z.string().max(10000).optional(),
+    accumulatedSeconds: z.number().min(0).max(86400 * 7).optional(),
+  })
+  .refine((v) => JSON.stringify(v).length <= MAX_ACTIVE_SESSION_JSON_BYTES * 2, 'Snapshot is too large')
+  .refine((v) => v.originalTemplate && typeof v.originalTemplate === 'object', 'originalTemplate must be an object');
+
 const completeSessionSchema = z.object({
   duration: z.number().min(0).max(86400).optional(),
   notes: z.string().max(10000).optional(),
   completedAt: z.string().datetime({ offset: true }).optional(),
+  snapshot: snapshotSchema.optional(),
 });
+
+/** Machine-readable reason a completion found nothing to save. */
+const NO_ACTIVE_SESSION = 'no_active_session';
 
 export async function POST(request: NextRequest) {
   try {
@@ -48,7 +76,12 @@ export async function POST(request: NextRequest) {
       return errorResponse('Invalid completion data', 400, validationResult.error.errors);
     }
 
-    const { duration, notes, completedAt } = validationResult.data;
+    const { duration, notes, completedAt, snapshot } = validationResult.data;
+    // A future timestamp would anchor the streak on a day that hasn't
+    // happened. Small client clock skew is tolerated, as in /api/session/log.
+    if (completedAt && new Date(completedAt).getTime() > Date.now() + 5 * 60 * 1000) {
+      return errorResponse('completedAt cannot be in the future', 400);
+    }
 
     // Offline clients replay this request; without the dedupe below a workout
     // completed with no signal would be logged twice, permanently inflating
@@ -74,20 +107,46 @@ export async function POST(request: NextRequest) {
         if (claim.status === 'in-flight') return { kind: 'conflict' as const };
       }
 
-      const [stats] = await tx
-        .select({
-          activeWorkoutId: userStats.activeWorkoutId,
-          activeWorkoutData: userStats.activeWorkoutData,
-          activeWorkoutStartedAt: userStats.activeWorkoutStartedAt,
-        })
-        .from(userStats)
-        .where(eq(userStats.userId, userId));
+      const active = await getActiveWorkout(tx, userId);
+      const stored = active?.data ?? null;
 
-      if (!stats?.activeWorkoutId || !stats.activeWorkoutData) {
+      if (!stored && !snapshot) {
         throw new Error('No active workout session found');
       }
 
-      const activeSessionData = stats.activeWorkoutData as ActiveWorkoutSessionData;
+      /*
+       * The stored session is only "this workout" if it is the one the
+       * snapshot describes: same template and the same start, to the second.
+       * Only then is it cleared — a different workout started elsewhere since
+       * must survive this one being saved.
+       */
+      const storedStart = active?.startedAt ?? null;
+      const snapshotStart = snapshot?.startedAt ? new Date(snapshot.startedAt) : null;
+      const isSameWorkout =
+        !!stored &&
+        (!snapshot ||
+          (stored.templateId === snapshot.templateId &&
+            (!snapshotStart || !storedStart || Math.abs(snapshotStart.getTime() - storedStart.getTime()) < 1000)));
+
+      const activeSessionData: ActiveWorkoutSessionData = snapshot
+        ? {
+            ...(isSameWorkout ? stored! : {}),
+            templateId: snapshot.templateId,
+            templateName: snapshot.templateName,
+            originalTemplate: snapshot.originalTemplate,
+            modifiedTemplate: snapshot.modifiedTemplate ?? undefined,
+            performance: snapshot.performance,
+            exerciseProgress: {},
+            sessionNotes: snapshot.sessionNotes ?? '',
+            accumulatedSeconds: snapshot.accumulatedSeconds,
+            startedAt: snapshotStart ?? storedStart ?? new Date(),
+            pausedTime: 0,
+            isTimerActive: false,
+            version: stored?.version ?? 1,
+            lastUpdated: new Date(),
+          } as ActiveWorkoutSessionData
+        : stored!;
+      const startedAt = snapshotStart ?? storedStart;
       const completionTime = completedAt ? new Date(completedAt) : new Date();
 
       // Prefer the client's own elapsed count, then the tracked active seconds.
@@ -102,10 +161,8 @@ export async function POST(request: NextRequest) {
         duration ??
         (trackedSeconds > 0
           ? Math.floor(trackedSeconds)
-          : stats.activeWorkoutStartedAt
-            ? Math.floor(
-                (completionTime.getTime() - stats.activeWorkoutStartedAt.getTime()) / 1000
-              )
+          : startedAt
+            ? Math.floor((completionTime.getTime() - startedAt.getTime()) / 1000)
             : 0);
 
       const finalTemplate = activeSessionData.modifiedTemplate || activeSessionData.originalTemplate;
@@ -131,12 +188,22 @@ export async function POST(request: NextRequest) {
         timeline: [],
       };
 
+      // Ad-hoc workouts have no saved template to point at, and a snapshot may
+      // name one that has since been deleted (or was never this user's).
+      let workoutTemplateId: string | null = null;
+      if (activeSessionData.templateId !== ADHOC_TEMPLATE_ID) {
+        const [owned] = await tx
+          .select({ id: workoutTemplates.id })
+          .from(workoutTemplates)
+          .where(and(eq(workoutTemplates.id, activeSessionData.templateId), eq(workoutTemplates.userId, userId)));
+        workoutTemplateId = owned?.id ?? null;
+      }
+
       const [createdSession] = await tx
         .insert(workoutSessions)
         .values({
           userId,
-          // Ad-hoc workouts have no saved template to point at.
-          workoutTemplateId: activeSessionData.templateId === ADHOC_TEMPLATE_ID ? null : activeSessionData.templateId,
+          workoutTemplateId,
           completedAt: completionTime,
           duration: sessionDuration,
           notes: notes || activeSessionData.sessionNotes,
@@ -172,35 +239,34 @@ export async function POST(request: NextRequest) {
         durationSeconds: sessionDuration,
         completionTime,
         streak,
-        clearActiveWorkout: true,
+        clearActiveWorkout: isSameWorkout,
       });
 
-      // PRs inside the same transaction: outside it, a concurrent completion's
-      // read-modify-write on userStats.personalRecords could interleave and
-      // silently lose a record.
-      let txNewPRs: any[] = [];
-      try {
-        const prResult = await processWorkoutSessionPRs(
-          userId,
-          createdSession.id,
-          performanceData,
-          finalTemplate,
-          tx,
-          completionTime,
-        );
-        txNewPRs = prResult.newPRs;
-        // Stored so deleting the session takes back exactly what it earned.
-        if (txNewPRs.length > 0) {
-          await tx
-            .update(workoutSessions)
-            .set({ personalRecords: txNewPRs.length })
-            .where(eq(workoutSessions.id, createdSession.id));
-        }
-      } catch (prError) {
-        console.error('Error processing PRs for completed session:', prError);
+      // Records, achievements and XP commit with the session, and so does
+      // the idempotency response: see grantCompletionRewards.
+      const rewards = await grantCompletionRewards(tx, {
+        userId,
+        sessionId: createdSession.id,
+        performance: performanceData,
+        template: finalTemplate,
+        completedAt: completionTime,
+        completedSets: metrics.completedSets,
+      });
+
+      const payload = {
+        session: { ...createdSession, personalRecords: rewards.newPRs.length, xpAwarded: rewards.workoutXP },
+        message: 'Workout completed successfully',
+        achievements: rewards.achievements,
+        newPRs: rewards.newPRs,
+        workoutXP: rewards.workoutXP,
+        totalAwarded: rewards.totalAwarded,
+      };
+
+      if (idempotencyKey) {
+        await recordIdempotentResponse(userId, idempotencyKey, ENDPOINT, payload, tx);
       }
 
-      return { kind: 'ok' as const, session: createdSession, newPRs: txNewPRs };
+      return { kind: 'ok' as const, payload };
     });
 
     if (result.kind === 'replay') {
@@ -213,45 +279,10 @@ export async function POST(request: NextRequest) {
       return errorResponse('A request with this Idempotency-Key is already in progress or has already completed', 409);
     }
 
-    const { session, newPRs } = result;
+    // Opportunistic housekeeping; failures here are swallowed internally.
+    if (idempotencyKey) void pruneIdempotencyKeys();
 
-    let achievementResult = { newAchievements: [] as string[], totalAchievements: 0, pointsAwarded: 0, progress: {} as Record<string, number> };
-    try {
-      // Update unique exercises count first, then check achievements
-      // (achievements depend on the updated uniqueExercises count)
-      await updateUniqueExercisesCount(userId);
-      achievementResult = await updateUserAchievements(userId);
-    } catch (achievementError) {
-      console.error('Error updating achievements:', achievementError);
-    }
-
-    // Award workout XP
-    let workoutXP = 100;
-    try {
-      workoutXP = await awardWorkoutXP(userId, session.id, { newPRs, completedSets: session.totalSets ?? 0 });
-    } catch (xpError) {
-      console.error('Error awarding workout XP:', xpError);
-    }
-
-    const totalAwarded = achievementResult.pointsAwarded + workoutXP;
-
-    const payload = {
-      session,
-      message: 'Workout completed successfully',
-      achievements: achievementResult,
-      newPRs,
-      workoutXP,
-      totalAwarded,
-    };
-
-    if (idempotencyKey) {
-      // Stored after the work is done, so a crash mid-transaction leaves the key
-      // unrecorded and the retry genuinely re-runs.
-      await recordIdempotentResponse(userId, idempotencyKey, ENDPOINT, payload);
-      // Opportunistic housekeeping; failures here are swallowed internally.
-      void pruneIdempotencyKeys();
-    }
-
+    const payload = result.payload;
     return successResponse(payload);
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : 'Unknown error';
@@ -260,7 +291,7 @@ export async function POST(request: NextRequest) {
     // elsewhere, and the outbox retries 5xx forever. 409 tells it to drop the
     // entry; the double-log race is closed by the idempotency key above.
     if (errorMessage === 'No active workout session found') {
-      return errorResponse('No active workout session', 409);
+      return errorResponse('No active workout session', 409, { code: NO_ACTIVE_SESSION });
     }
     // Deliberately not interpolated into the response: exception text can
     // carry SQL fragments. errorResponse logs the details server-side.

@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getUserId } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { userStats } from '@/lib/db/schema';
-import { eq } from 'drizzle-orm';
+import { getActiveWorkout, putActiveWorkout } from '@/lib/workout/activeWorkout';
 import { ActiveWorkoutSessionData } from '@/types/workout';
 import { updateSessionSchema } from '@/lib/validation/activeSession';
 
@@ -32,14 +31,10 @@ export async function POST(request: NextRequest) {
 
     const updates = parsed.data;
 
-    const [stats] = await db
-      .select({ activeWorkoutData: userStats.activeWorkoutData })
-      .from(userStats)
-      .where(eq(userStats.userId, userId));
+    const active = await getActiveWorkout(db, userId);
+    if (!active) return new NextResponse(null, { status: 204 });
 
-    if (!stats?.activeWorkoutData) return new NextResponse(null, { status: 204 });
-
-    const current = stats.activeWorkoutData as ActiveWorkoutSessionData;
+    const current = active.data;
 
     // Deliberately no version check: a beacon is a best-effort flush of work the
     // user already did, and rejecting it would throw that work away for the sake
@@ -59,17 +54,11 @@ export async function POST(request: NextRequest) {
           : updates.segmentStartedAt === null
             ? undefined
             : new Date(updates.segmentStartedAt),
-      // `?? 1` matches PATCH's reading of legacy rows; a bare `+ 1` on a
-      // missing version stored null, and PATCH's compare-and-set can never
-      // match null — every later sync would 409 forever.
-      version: (current.version ?? 1) + 1,
+      version: active.version + 1,
       lastUpdated: new Date(),
     };
 
-    await db
-      .update(userStats)
-      .set({ activeWorkoutData: merged })
-      .where(eq(userStats.userId, userId));
+    await putActiveWorkout(db, userId, active.templateId, merged, active.startedAt);
 
     return new NextResponse(null, { status: 204 });
   } catch (error) {

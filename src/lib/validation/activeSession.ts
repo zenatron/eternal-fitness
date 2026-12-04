@@ -20,7 +20,7 @@ import { z } from 'zod';
 export const MAX_ACTIVE_SESSION_JSON_BYTES = 512 * 1024;
 
 /** Bounded `z.any()`: structural freedom, byte-level cap. */
-function boundedAny(maxBytes = MAX_ACTIVE_SESSION_JSON_BYTES) {
+export function boundedAny(maxBytes = MAX_ACTIVE_SESSION_JSON_BYTES) {
   return z.any().superRefine((value, ctx) => {
     if (value === undefined || value === null) return;
     try {

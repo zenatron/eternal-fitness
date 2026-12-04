@@ -178,7 +178,7 @@ function ProgressContent() {
     queryFn: async () => {
       const response = await fetch(`/api/progress?period=${period}`, { credentials: 'same-origin' });
       if (!response.ok) throw new Error('Failed to load progress');
-      return response.json();
+      return (await response.json()).data;
     },
     staleTime: 1000 * 60 * 5,
   });

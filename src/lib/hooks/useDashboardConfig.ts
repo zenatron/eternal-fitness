@@ -25,7 +25,7 @@ export const useDashboardConfig = () => {
       
       // Merged here too: a config persisted in the offline cache before a tile
       // existed would otherwise hide it until the next network fetch.
-      return withDefaultTiles(await response.json());
+      return withDefaultTiles((await response.json()).data);
     },
     staleTime: 10 * 60 * 1000, // 10 minutes
   });
@@ -45,7 +45,7 @@ export const useDashboardConfig = () => {
         throw new Error('Failed to save dashboard configuration');
       }
 
-      return response.json();
+      return (await response.json()).data;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.dashboardConfig });

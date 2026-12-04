@@ -23,6 +23,8 @@ enum TemplateDraft {
         var perSide: Bool
         var rest: Double = 90
         var sets: [DraftSet]
+        /// Shared with its superset partners, which are always adjacent.
+        var supersetGroup: String?
     }
 
     struct SetBody: Encodable {
@@ -38,6 +40,7 @@ enum TemplateDraft {
         let sets: [SetBody]
         let restBetweenSets: Double
         let perSide: Bool
+        let supersetGroup: String?
     }
     struct Payload: Encodable {
         let name: String
@@ -60,8 +63,41 @@ enum TemplateDraft {
                     ex.cardio
                         ? SetBody(reps: 0, weight: nil, duration: max(1, s.duration), distance: s.distance > 0 ? s.distance : nil, type: s.type, restTime: ex.rest)
                         : SetBody(reps: s.reps, weight: s.weight, duration: nil, distance: nil, type: s.type, restTime: ex.rest)
-                }, restBetweenSets: ex.rest, perSide: ex.perSide)
+                }, restBetweenSets: ex.rest, perSide: ex.perSide, supersetGroup: ex.supersetGroup)
             })
+    }
+
+    /// Keeps each superset to one adjacent run (the longest) and ends any left
+    /// with a single lift, after a move or a removal.
+    static func normaliseSupersets(_ exercises: inout [DraftExercise]) {
+        let groups = Set(exercises.compactMap(\.supersetGroup))
+        for group in groups {
+            var best: Range<Int>?, start: Int?
+            for i in 0...exercises.count {
+                let member = i < exercises.count && exercises[i].supersetGroup == group
+                if member, start == nil { start = i }
+                if !member, let s = start {
+                    if (best?.count ?? 0) < i - s { best = s..<i }
+                    start = nil
+                }
+            }
+            for i in exercises.indices where exercises[i].supersetGroup == group {
+                if !(best?.contains(i) ?? false) || (best?.count ?? 0) < 2 { exercises[i].supersetGroup = nil }
+            }
+        }
+    }
+
+    /// "A1", "A2", "B1": the superset's letter and the lift's place in it.
+    static func mark(at index: Int, in exercises: [DraftExercise]) -> String? {
+        guard let group = exercises[index].supersetGroup else { return nil }
+        var letter = -1, last: String?
+        for i in 0...index {
+            let g = exercises[i].supersetGroup
+            if let g, g != last { letter += 1 }
+            last = g
+        }
+        let position = exercises[...index].reversed().prefix { $0.supersetGroup == group }.count
+        return "\(String(UnicodeScalar(UInt8(65 + max(0, letter) % 26))))\(position)"
     }
 
     static let kinds: [(tag: String, name: String, mark: String)] = [
@@ -242,6 +278,12 @@ struct TemplateEditor: View {
             .listRowInsets(.init(top: 8, leading: 16, bottom: 12, trailing: 16))
         } header: {
             HStack(alignment: .firstTextBaseline) {
+                if let i = exercises.firstIndex(where: { $0.id == item.id }), let mark = TemplateDraft.mark(at: i, in: exercises) {
+                    Text(mark)
+                        .font(.figure(.headline, weight: .bold))
+                        .foregroundStyle(.tint)
+                        .accessibilityLabel("Superset \(mark)")
+                }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.name).font(.title3.weight(.bold)).foregroundStyle(Color(.label))
                     let sub = [item.subtitle, item.perSide ? "weight per side" : ""].filter { !$0.isEmpty }.joined(separator: " · ")
@@ -253,12 +295,27 @@ struct TemplateEditor: View {
                         Toggle("Weight is per side", isOn: ex.perSide)
                     }
                     Divider()
+                    if let i = exercises.firstIndex(where: { $0.id == item.id }), i + 1 < exercises.count,
+                       item.supersetGroup == nil || item.supersetGroup != exercises[i + 1].supersetGroup {
+                        Button { supersetWithNext(item.id) } label: {
+                            Label("Superset with \(exercises[i + 1].name)", systemImage: "link")
+                        }
+                    }
+                    if item.supersetGroup != nil {
+                        Button { removeFromSuperset(item.id) } label: { Label("Remove from superset", systemImage: "link.badge.plus") }
+                    }
+                    Divider()
                     Button { move(item.id, by: -1) } label: { Label("Move up", systemImage: "arrow.up") }
                         .disabled(exercises.first?.id == item.id)
                     Button { move(item.id, by: 1) } label: { Label("Move down", systemImage: "arrow.down") }
                         .disabled(exercises.last?.id == item.id)
                     Divider()
-                    Button(role: .destructive) { withAnimation { exercises.removeAll { $0.id == item.id } } } label: {
+                    Button(role: .destructive) {
+                        withAnimation {
+                            exercises.removeAll { $0.id == item.id }
+                            TemplateDraft.normaliseSupersets(&exercises)
+                        }
+                    } label: {
                         Label("Remove exercise", systemImage: "trash")
                     }
                 } label: {
@@ -304,13 +361,45 @@ struct TemplateEditor: View {
 
     private var canSave: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty && !exercises.isEmpty }
 
-    private var fingerprint: String { "\(name)|\(description)|\(workoutType)|\(difficulty)|\(exercises.map { "\($0.key)\($0.sets.count)\($0.perSide)\($0.rest)" })|\(exercises.flatMap(\.sets).map { "\($0.reps),\($0.weight),\($0.duration),\($0.distance),\($0.type)" })" }
+    private var fingerprint: String { "\(name)|\(description)|\(workoutType)|\(difficulty)|\(exercises.map { "\($0.key)\($0.sets.count)\($0.perSide)\($0.rest)\($0.supersetGroup ?? "")" })|\(exercises.flatMap(\.sets).map { "\($0.reps),\($0.weight),\($0.duration),\($0.distance),\($0.type)" })" }
 
     private func move(_ id: UUID, by delta: Int) {
         guard let i = exercises.firstIndex(where: { $0.id == id }) else { return }
         let j = i + delta
         guard exercises.indices.contains(j) else { return }
-        withAnimation(.snappy) { exercises.swapAt(i, j) }
+        withAnimation(.snappy) {
+            // A lift moving within its superset stays in it; one moving past a
+            // partner's group boundary leaves its old superset.
+            exercises.swapAt(i, j)
+            TemplateDraft.normaliseSupersets(&exercises)
+        }
+    }
+
+    private func supersetWithNext(_ id: UUID) {
+        guard let i = exercises.firstIndex(where: { $0.id == id }), i + 1 < exercises.count else { return }
+        let group = exercises[i].supersetGroup ?? exercises[i + 1].supersetGroup ?? UUID().uuidString
+        let absorbed = exercises[i + 1].supersetGroup
+        withAnimation(.snappy) {
+            for k in exercises.indices where absorbed != nil && exercises[k].supersetGroup == absorbed { exercises[k].supersetGroup = group }
+            exercises[i].supersetGroup = group
+            exercises[i + 1].supersetGroup = group
+            TemplateDraft.normaliseSupersets(&exercises)
+        }
+    }
+
+    private func removeFromSuperset(_ id: UUID) {
+        guard let i = exercises.firstIndex(where: { $0.id == id }) else { return }
+        withAnimation(.snappy) {
+            let group = exercises[i].supersetGroup
+            exercises[i].supersetGroup = nil
+            // Taken from the middle, the lifts on either side become two groups.
+            if let group, i + 1 < exercises.count, exercises[i + 1].supersetGroup == group {
+                let fresh = UUID().uuidString
+                var k = i + 1
+                while k < exercises.count, exercises[k].supersetGroup == group { exercises[k].supersetGroup = fresh; k += 1 }
+            }
+            TemplateDraft.normaliseSupersets(&exercises)
+        }
     }
 
     private func populate() {
@@ -320,6 +409,7 @@ struct TemplateEditor: View {
             description = t.description ?? ""
             workoutType = t.workoutType
             difficulty = t.difficulty
+            let data = t.workoutData
             exercises = t.exercises.map { ex in
                 let lib = model.exercise(ex.exerciseKey)
                 let cardio = lib?.isCardio ?? (ex.sets.first?.targetDuration != nil && ex.sets.first?.targetReps == nil)
@@ -331,7 +421,8 @@ struct TemplateEditor: View {
                     sets: ex.sets.map { s in
                         DraftSet(reps: s.targetReps?.low ?? 0, weight: s.targetWeight ?? 0, duration: s.targetDuration ?? 300,
                                  distance: s.targetDistance ?? 0, type: s.type)
-                    })
+                    },
+                    supersetGroup: data?.superset(containing: ex.id)?.id)
             }
         }
         initial = fingerprint
@@ -531,6 +622,7 @@ struct ExercisePicker: View {
     let onPick: (LibraryExercise) -> Void
     @State private var query = ""
     @State private var muscle: String?
+    @State private var creating = false
 
     private var muscles: [String] {
         Array(Set(model.library.compactMap(\.muscles.first))).sorted()
@@ -559,6 +651,12 @@ struct ExercisePicker: View {
         return model.library.filter { keys.contains($0.key) }.sorted { $0.name < $1.name }
     }
 
+    /// Offered when the search names something the library lacks.
+    private var canCreate: Bool {
+        let name = query.trimmingCharacters(in: .whitespaces)
+        return name.count >= 2 && !model.library.contains { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+    }
+
     private func row(_ ex: LibraryExercise) -> some View {
         Button {
             onPick(ex)
@@ -575,6 +673,11 @@ struct ExercisePicker: View {
         // A list of names, not a list of amber buttons: the row is the target.
         .buttonStyle(.plain)
         .listRowBackground(Theme.card)
+        .swipeActions {
+            if ex.isCustom {
+                Button("Delete", role: .destructive) { Task { await model.deleteExercise(ex) } }
+            }
+        }
     }
 
     var body: some View {
@@ -588,12 +691,30 @@ struct ExercisePicker: View {
                 Section(yours.isEmpty ? "" : "All exercises") {
                     ForEach(results) { row($0) }
                 }
+                if canCreate {
+                    Section {
+                        Button {
+                            creating = true
+                        } label: {
+                            Label("New exercise “\(query.trimmingCharacters(in: .whitespaces))”", systemImage: "plus.circle")
+                        }
+                        .listRowBackground(Theme.card)
+                    } footer: {
+                        Text("Not in the library? Add it, and it's yours in every workout from now on.")
+                    }
+                }
+            }
+            .sheet(isPresented: $creating) {
+                NewExerciseView(name: query.trimmingCharacters(in: .whitespaces)) { created in
+                    onPick(created)
+                    dismiss()
+                }
             }
             .scrollContentBackground(.hidden)
             .background(Theme.background)
             .overlay {
                 if model.library.isEmpty { ProgressView() }
-                else if results.isEmpty { ContentUnavailableView.search(text: query) }
+                else if results.isEmpty && !canCreate { ContentUnavailableView.search(text: query) }
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Exercise, muscle or equipment")
             .navigationTitle("Add exercise")

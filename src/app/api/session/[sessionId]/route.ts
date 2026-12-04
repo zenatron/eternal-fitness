@@ -13,6 +13,7 @@ import { recomputePerformanceVolume } from '@/lib/volume';
 import { rebuildPersonalRecords } from '@/utils/personalRecords';
 import { legacyWorkoutXP } from '@/lib/xp';
 import { snapshotNameSql } from '@/lib/sessionName';
+import { syncSetEntries } from '@/lib/workout/setEntries';
 
 const performanceSchema = z.record(z.object({
   exerciseKey: z.string(),
@@ -182,6 +183,11 @@ export async function PUT(
         .set(updatePayload)
         .where(eq(workoutSessions.id, sessionId))
         .returning();
+
+      // Edited sets or a moved date change what the per-exercise views show.
+      if (oldCompletedAt && (validatedData.performance || updatePayload.completedAt)) {
+        await syncSetEntries(tx, sessionId);
+      }
 
       // Recalculate stats diffs if volume, duration, sets, or exercises changed
       const newVolume = (updatePayload.totalVolume as number) ?? oldVolume;

@@ -1,5 +1,4 @@
-import { getUserId } from '@/lib/auth';
-import { auth } from '@/lib/auth';
+import { auth, getUserId } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { users, workoutSessions } from '@/lib/db/schema';
 import { eq, and, isNotNull, count } from 'drizzle-orm';
@@ -44,8 +43,10 @@ export async function GET() {
     // One `auth()` serves both guards below: `getUserId()` is just
     // `auth()?.user?.id`, and the picture claim is read off the same session —
     // calling both cost two JWT decodes per profile load.
+    // The cookie session carries the picture and email claims; the app's
+    // device token carries only who it is.
     const session = await auth();
-    const userId = session?.user?.id ?? null;
+    const userId = session?.user?.id ?? (await getUserId());
     if (!userId) return errorResponse('Unauthorized', 401);
 
     const [dbUser] = await db
@@ -109,7 +110,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const session = await auth();
-    const userId = session?.user?.id;
+    const userId = session?.user?.id ?? (await getUserId());
     if (!userId) return errorResponse('Unauthorized', 401);
 
     const body = await request.json();

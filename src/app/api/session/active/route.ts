@@ -1,8 +1,14 @@
 import {NextRequest} from 'next/server';
 import { getUserId } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { userStats, workoutTemplates } from '@/lib/db/schema';
-import { eq, and, sql } from 'drizzle-orm';
+import { workoutTemplates } from '@/lib/db/schema';
+import { eq, and } from 'drizzle-orm';
+import {
+  clearActiveWorkout,
+  getActiveWorkout,
+  startActiveWorkout,
+  updateActiveWorkout,
+} from '@/lib/workout/activeWorkout';
 import {
   ActiveWorkoutSessionData,
   WorkoutTemplateData,
@@ -36,26 +42,11 @@ export async function GET() {
     const userId = await getUserId();
     if (!userId) return errorResponse('Unauthorized', 401);
 
-    const [stats] = await db
-      .select({
-        activeWorkoutId: userStats.activeWorkoutId,
-        activeWorkoutData: userStats.activeWorkoutData,
-        activeWorkoutStartedAt: userStats.activeWorkoutStartedAt,
-      })
-      .from(userStats)
-      .where(eq(userStats.userId, userId));
-
-    if (!stats?.activeWorkoutId || !stats.activeWorkoutData) {
-      return successResponse({ activeSession: null });
-    }
-
-    const activeSessionData = stats.activeWorkoutData as ActiveWorkoutSessionData;
+    const active = await getActiveWorkout(db, userId);
+    if (!active) return successResponse({ activeSession: null });
 
     return successResponse({
-      activeSession: {
-        ...activeSessionData,
-        startedAt: stats.activeWorkoutStartedAt,
-      },
+      activeSession: { ...active.data, startedAt: active.startedAt },
     });
   } catch (error) {
     return errorResponse('Failed to fetch active session', 500);
@@ -75,18 +66,11 @@ export async function POST(request: NextRequest) {
 
     const { templateId, templateName, template } = validationResult.data;
 
-    const [existingStats] = await db
-      .select({
-        activeWorkoutId: userStats.activeWorkoutId,
-        activeWorkoutStartedAt: userStats.activeWorkoutStartedAt,
-      })
-      .from(userStats)
-      .where(eq(userStats.userId, userId));
-
-    if (existingStats?.activeWorkoutId) {
+    const existing = await getActiveWorkout(db, userId);
+    if (existing) {
       return errorResponse('User already has an active workout session', 409, {
-        activeWorkoutId: existingStats.activeWorkoutId,
-        startedAt: existingStats.activeWorkoutStartedAt,
+        activeWorkoutId: existing.templateId,
+        startedAt: existing.startedAt,
       });
     }
 
@@ -118,52 +102,13 @@ export async function POST(request: NextRequest) {
       lastUpdated: now,
     };
 
-    /*
-     * Conditional upsert instead of the check-then-write above: the WHERE on
-     * the conflict path only overwrites when no active workout exists, so two
-     * racing POSTs cannot both win — the loser's update matches zero rows and
-     * gets the same 409 as the pre-check. The pre-check stays for the friendly
-     * error payload; this is what actually enforces it.
-     */
-    const started = await db
-      .insert(userStats)
-      .values({
-        userId,
-        activeWorkoutId: templateId,
-        activeWorkoutData: activeSessionData,
-        activeWorkoutStartedAt: now,
-        totalWorkouts: 0,
-        totalSets: 0,
-        totalExercises: 0,
-        totalVolume: 0,
-        totalTrainingHours: 0,
-        currentStreak: 0,
-        longestStreak: 0,
-        activeWeeks: 0,
-        uniqueExercises: 0,
-      })
-      .onConflictDoUpdate({
-        target: userStats.userId,
-        set: {
-          activeWorkoutId: templateId,
-          activeWorkoutData: activeSessionData,
-          activeWorkoutStartedAt: now,
-        },
-        setWhere: sql`${userStats.activeWorkoutId} IS NULL`,
-      })
-      .returning({ activeWorkoutId: userStats.activeWorkoutId });
-
-    if (started.length === 0) {
-      const [lost] = await db
-        .select({
-          activeWorkoutId: userStats.activeWorkoutId,
-          activeWorkoutStartedAt: userStats.activeWorkoutStartedAt,
-        })
-        .from(userStats)
-        .where(eq(userStats.userId, userId));
+    // The pre-check above is for the friendly payload; the primary key is
+    // what stops two racing starts from both winning.
+    if (!(await startActiveWorkout(db, userId, templateId, activeSessionData, now))) {
+      const winner = await getActiveWorkout(db, userId);
       return errorResponse('User already has an active workout session', 409, {
-        activeWorkoutId: lost?.activeWorkoutId,
-        startedAt: lost?.activeWorkoutStartedAt,
+        activeWorkoutId: winner?.templateId,
+        startedAt: winner?.startedAt,
       });
     }
 
@@ -189,24 +134,12 @@ export async function PATCH(request: NextRequest) {
 
     const updates = validationResult.data;
 
-    const [stats] = await db
-      .select({
-        activeWorkoutId: userStats.activeWorkoutId,
-        activeWorkoutData: userStats.activeWorkoutData,
-        activeWorkoutStartedAt: userStats.activeWorkoutStartedAt,
-      })
-      .from(userStats)
-      .where(eq(userStats.userId, userId));
+    const active = await getActiveWorkout(db, userId);
+    if (!active) return errorResponse('No active workout session found', 404);
 
-    if (!stats?.activeWorkoutId || !stats.activeWorkoutData) {
-      return errorResponse('No active workout session found', 404);
-    }
-
-    const currentSessionData = stats.activeWorkoutData as ActiveWorkoutSessionData;
+    const currentSessionData = active.data;
     const now = new Date();
-    // Rows written before versioning existed read as 1; every writer since
-    // stamps an explicit version.
-    const currentVersion = currentSessionData.version ?? 1;
+    const currentVersion = active.version;
 
     if (updates.version && updates.version !== currentVersion) {
       return errorResponse('Session data has been modified by another client', 409, {
@@ -244,20 +177,13 @@ export async function PATCH(request: NextRequest) {
 
     /*
      * Compare-and-set, not just check-then-write. The in-JS version check above
-     * cannot see a second tab that writes between this request's read and
-     * write; the WHERE clause closes that window, so exactly one of two racing
-     * PATCHes wins and the loser gets a 409 with the winner's version.
+     * cannot see a second device that writes between this request's read and
+     * write; the version condition closes that window, so exactly one of two
+     * racing PATCHes wins and the loser gets a 409 with the winner's version.
      */
-    const updated = await db
-      .update(userStats)
-      .set({ activeWorkoutData: updatedSessionData })
-      .where(and(
-        eq(userStats.userId, userId),
-        sql`${userStats.activeWorkoutData} ->> 'version' = ${String(currentVersion)}`,
-      ))
-      .returning({ userId: userStats.userId });
+    const updated = await updateActiveWorkout(db, userId, currentVersion, updatedSessionData);
 
-    if (updated.length === 0) {
+    if (!updated) {
       return errorResponse('Session data has been modified by another client', 409, {
         currentVersion: currentVersion + 1,
         providedVersion: updates.version ?? currentVersion,
@@ -278,14 +204,7 @@ export async function DELETE() {
     const userId = await getUserId();
     if (!userId) return errorResponse('Unauthorized', 401);
 
-    await db
-      .update(userStats)
-      .set({
-        activeWorkoutId: null,
-        activeWorkoutData: null,
-        activeWorkoutStartedAt: null,
-      })
-      .where(eq(userStats.userId, userId));
+    await clearActiveWorkout(db, userId);
 
     return successResponse({ message: 'Active workout session ended successfully' });
   } catch (error) {

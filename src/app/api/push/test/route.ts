@@ -21,7 +21,7 @@ export async function POST() {
 
     const result = await sendPushToUser(userId, {
       title: 'Eternal Fitness',
-      body: "Notifications are working. You'll get a nudge when your streak is at risk.",
+      body: 'Notifications are working.',
       tag: 'push-test',
       url: '/profile',
     });

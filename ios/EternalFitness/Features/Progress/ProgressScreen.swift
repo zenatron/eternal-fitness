@@ -43,6 +43,31 @@ struct ProgressScreen: View {
     }
 }
 
+/// The time window for the section on screen, as a toolbar menu: a second
+/// row of segments under the section picker read as one control with nine
+/// options, and the window is set far less often than the section is.
+private struct PeriodMenu<Period: Hashable & Identifiable>: ToolbarContent {
+    @Binding var period: Period
+    let all: [Period]
+    let label: KeyPath<Period, String>
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Menu {
+                Picker("Period", selection: $period) {
+                    ForEach(all) { Text($0[keyPath: label]).tag($0) }
+                }
+            } label: {
+                Label(period[keyPath: label], systemImage: "calendar")
+                    .labelStyle(.titleAndIcon)
+                    .monospacedDigit()
+            }
+            .accessibilityLabel("Period")
+            .accessibilityValue(period[keyPath: label])
+        }
+    }
+}
+
 // MARK: Overview
 
 private struct OverviewSection: View {
@@ -53,11 +78,6 @@ private struct OverviewSection: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            Picker("Period", selection: $period) {
-                ForEach(ProgressPeriod.allCases) { Text($0.label).tag($0) }
-            }
-            .pickerStyle(.segmented)
-
             if let report {
                 Card {
                     Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 14) {
@@ -110,6 +130,7 @@ private struct OverviewSection: View {
             }
         }
         .task(id: period) { await load() }
+        .toolbar { PeriodMenu(period: $period, all: ProgressPeriod.allCases.map { $0 }, label: \.label) }
     }
 
     private func chartUnit(_ group: String) -> Calendar.Component {
@@ -144,11 +165,6 @@ private struct StrengthSection: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            Picker("Period", selection: $period) {
-                ForEach(InsightsPeriod.allCases) { Text($0.label).tag($0) }
-            }
-            .pickerStyle(.segmented)
-
             if let insights {
                 let trends = insights.exercises.sorted { ($0.change ?? -1) > ($1.change ?? -1) }
                 let stalled = trends.filter { $0.stalled == true }
@@ -183,6 +199,7 @@ private struct StrengthSection: View {
             }
         }
         .task(id: period) { await load() }
+        .toolbar { PeriodMenu(period: $period, all: InsightsPeriod.allCases.map { $0 }, label: \.label) }
     }
 
     private func load() async {

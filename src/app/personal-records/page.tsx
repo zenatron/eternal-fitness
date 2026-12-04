@@ -89,8 +89,8 @@ export default function PersonalRecordsPage() {
         // "no records".
         throw new Error('Failed to load personal records');
       }
-      const data = await response.json();
-      return (data.records ?? []) as PRRecord[];
+      const { data } = await response.json();
+      return (data?.records ?? []) as PRRecord[];
     },
     staleTime: 60 * 1000,
     placeholderData: (previous) => previous,

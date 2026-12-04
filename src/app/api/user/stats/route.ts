@@ -6,6 +6,7 @@ import { UserPersonalRecords } from '@/types/personalRecords';
 import { exerciseDisplayName } from '@/lib/exerciseLookup';
 import { addDays, dayKeyOf, todayKey } from '@/utils/datetime';
 import { getUserTimeZone } from '@/lib/userTimeZone';
+import { computeStreakFromDates } from '@/lib/workout/completion';
 import { errorResponse, successResponse } from '@/lib/api/response';
 import { sessionDisplayName, snapshotNameSql } from '@/lib/sessionName';
 
@@ -209,14 +210,25 @@ export async function GET() {
       });
     }
 
+    // Live, like the dashboard: the stored figure never cools on its own. The
+    // 500 most recent sessions cover any run still lit; the stored longest
+    // covers older history.
+    const forge = computeStreakFromDates(
+      allSessions.map(s => s.completedAt!),
+      timeZone,
+      stats?.longestStreak ?? 0,
+    );
+
     const statsData = {
       totalWorkouts: stats?.totalWorkouts || allSessions.length,
       totalSets: stats?.totalSets || 0,
       totalExercises: stats?.totalExercises || exerciseStats.size,
       totalVolume: stats?.totalVolume || allSessions.reduce((sum, s) => sum + (s.totalVolume || 0), 0),
       totalTrainingHours: stats?.totalTrainingHours || 0,
-      currentStreak: stats?.currentStreak || 0,
-      longestStreak: stats?.longestStreak || 0,
+      currentStreak: forge.currentStreak,
+      longestStreak: forge.longestStreak,
+      forgeHeat: Math.round(forge.heat * 1000) / 1000,
+      forgeCoolsAt: forge.coolsAt?.toISOString() ?? null,
       lastWorkoutAt: stats?.lastWorkoutAt?.toISOString() || (allSessions[0]?.completedAt?.toISOString() || null),
       // Was `Math.ceil(allSessions.length / 3)` when stats were missing — an
       // invented number that had nothing to do with weeks. The real value is

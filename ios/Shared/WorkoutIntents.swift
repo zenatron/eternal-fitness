@@ -9,6 +9,24 @@ enum WorkoutIntentBridge {
     static var completeNextSet: (@MainActor () async -> Void)?
     static var skipRest: (@MainActor () async -> Void)?
     static var addRest: (@MainActor (_ seconds: Double) async -> Void)?
+    /// Brings the workout up (or the Workouts tab when none runs). Set once the
+    /// tabs exist; a request that arrives before that waits in `openRequested`.
+    static var openWorkout: (@MainActor () -> Void)?
+    static var openRequested = false
+}
+
+/// Opens the app to the workout in progress. Behind the Control Center
+/// control, the Action button and "Open my workout" in Siri.
+nonisolated struct OpenWorkoutIntent: AppIntent {
+    static let title: LocalizedStringResource = "Open workout"
+    static let description = IntentDescription("Opens the workout in progress, or your workouts when none is running.")
+    static let openAppWhenRun = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        if let open = WorkoutIntentBridge.openWorkout { open() } else { WorkoutIntentBridge.openRequested = true }
+        return .result()
+    }
 }
 
 /// Ticks off the next set with the numbers already shown, from the Lock Screen

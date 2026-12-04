@@ -103,23 +103,36 @@ export async function claimIdempotencyKey(
  * An upsert because the row may already exist from `claimIdempotencyKey` (with
  * a null response waiting to be filled). `onConflictDoNothing` would leave that
  * null in place forever, turning every future replay into a false "in-flight".
+ *
+ * Pass the write's own transaction when there is one, so the response commits
+ * with the work it describes. Recorded afterwards, a crash in between left the
+ * key claimed with no response, and every retry got a 409 for a workout that
+ * had in fact been saved.
  */
 export async function recordIdempotentResponse(
   userId: string,
   key: string,
   endpoint: string,
-  response: unknown
+  response: unknown,
+  tx?: Tx
 ): Promise<void> {
+  const write = (tx ?? db)
+    .insert(idempotencyKeys)
+    .values({ userId, key, endpoint, response })
+    .onConflictDoUpdate({
+      target: [idempotencyKeys.userId, idempotencyKeys.key],
+      set: { response },
+    });
+  // Inside a transaction a failure must propagate: swallowing it would leave
+  // the transaction aborted. Outside one, never fail the request over
+  // bookkeeping — the write itself succeeded.
+  if (tx) {
+    await write;
+    return;
+  }
   try {
-    await db
-      .insert(idempotencyKeys)
-      .values({ userId, key, endpoint, response })
-      .onConflictDoUpdate({
-        target: [idempotencyKeys.userId, idempotencyKeys.key],
-        set: { response },
-      });
+    await write;
   } catch (error) {
-    // Never fail the request over bookkeeping — the write itself succeeded.
     console.error('Failed to record idempotency key:', error);
   }
 }

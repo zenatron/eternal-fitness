@@ -1,0 +1,1 @@
+ALTER TABLE "user_stats" ADD COLUMN "forge_nudged_for" timestamp with time zone;

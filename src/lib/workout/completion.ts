@@ -1,7 +1,7 @@
 import { and, desc, eq, isNotNull, sql } from 'drizzle-orm';
 import { db } from '@/lib/db';
-import { monthlyStats, userStats, workoutSessions } from '@/lib/db/schema';
-import { dayKeyOf, daysBetween, monthOf, todayKey } from '@/utils/datetime';
+import { activeWorkouts, monthlyStats, userStats, workoutSessions } from '@/lib/db/schema';
+import { addDays, dayKeyOf, daysBetween, monthOf, startOfDayInZone, todayKey } from '@/utils/datetime';
 
 /**
  * The bookkeeping that happens when a workout is finished.
@@ -45,39 +45,72 @@ export interface WorkoutTotals {
 }
 
 export interface StreakResult {
+  /**
+   * Days the forge has stayed lit, counting back from today; 0 when it is out.
+   * Rest days inside a lit run count — see FORGE below.
+   */
   currentStreak: number;
+  /** The longest lit run anywhere in the history, in days. */
   longestStreak: number;
   /** Null when no completed sessions remain (e.g. after deleting the last one). */
   lastWorkoutAt: Date | null;
+  /** The forge's heat now, 0…1. Lit at FORGE.lit and above. */
+  heat: number;
+  /** When the forge drops below lit with no more training; null when already out. */
+  coolsAt: Date | null;
 }
 
 /**
- * A streak is counted in the *user's* calendar days.
+ * The streak is a forge temperature, not a run of consecutive days.
  *
- * This used to call `setHours(0,0,0,0)`, which snaps to midnight in whatever
- * zone the process runs in. In production that process is a container with no
- * `TZ` set, so it was UTC — and a workout finished at 8pm in New York was
- * bucketed as the *following* day. Two workouts on consecutive evenings could
- * therefore land on the same UTC day and count once, or an evening workout
- * could appear to happen a day ahead of the user's own calendar and break the
- * chain. Neither is visible in development, where the process zone happens to
- * be the developer's.
+ * A daily streak broke on every rest day, while the recovery map on the same
+ * screen told people to rest: the app punished exactly what it recommended.
+ * Instead each workout stokes the forge and the heat decays exponentially —
+ * the same half-life model the recovery map uses for muscles. The streak is
+ * how many days in a row the forge stayed lit.
+ *
+ * With these numbers a full forge stays lit for about five days, so two or
+ * more sessions a week keep it going indefinitely, a planned rest day or a
+ * long weekend never breaks it, and a week off puts it out. One workout from
+ * cold lights it for about three and a half days.
  */
+export const FORGE = {
+  /** Heat each workout adds, capped at 1. */
+  stoke: 0.6,
+  /** Hours for the heat to halve. */
+  halfLifeHours: 52,
+  /** At or above this the forge is lit. */
+  lit: 0.2,
+} as const;
+
+const HOUR_MS = 60 * 60 * 1000;
+
+function decay(heat: number, ms: number): number {
+  return ms <= 0 ? heat : heat * Math.pow(2, -ms / HOUR_MS / FORGE.halfLifeHours);
+}
 
 /**
- * Recomputes both streaks from the user's full session history.
+ * The forge's heat at `at`, from workouts sorted oldest first. Workouts after
+ * `at` are ignored.
+ */
+export function forgeHeatAt(sortedAscending: Date[], at: Date): number {
+  let heat = 0;
+  let last: number | null = null;
+  for (const d of sortedAscending) {
+    const t = d.getTime();
+    if (t > at.getTime()) break;
+    heat = Math.min(1, (last === null ? 0 : decay(heat, t - last)) + FORGE.stoke);
+    last = t;
+  }
+  return last === null ? 0 : decay(heat, at.getTime() - last);
+}
+
+/**
+ * Recomputes the streak from the user's full session history.
  *
  * Must be called *after* the new session row is inserted, so the workout being
- * recorded is included.
- *
- * The live-completion path used to do this incrementally — compare
- * `lastWorkoutAt` to today, add one if they are a day apart. That is cheaper but
- * wrong as soon as sessions can be inserted into the past: logging Tuesday's
- * missed workout should bridge Monday and Wednesday into a three-day streak, and
- * the incremental version cannot see that because it only ever looks at the most
- * recent workout. Recomputing is O(sessions) but runs once per completed
- * workout, against an indexed column, and is the only version that is correct
- * for both entry points.
+ * recorded is included. Recomputed rather than incremented: a workout logged
+ * into the past can bridge a gap behind the most recent one.
  */
 export async function computeStreakFromHistory(
   tx: Tx,
@@ -99,11 +132,13 @@ export async function computeStreakFromHistory(
 }
 
 /**
- * The streak rules themselves, separated from the query so they can be tested
- * against a list of dates rather than a database.
+ * The forge rules, separated from the query so they can be tested against a
+ * list of dates. `completionDates` need not be sorted; `now` is injectable.
  *
- * `completionDates` need not be sorted. `now` is injectable so the "has this
- * streak lapsed?" check does not depend on wall time.
+ * A calendar day (in the user's zone) is lit when the heat at its end — or
+ * now, for today — is at or above FORGE.lit. Today counts as lit while the
+ * forge still is, so the figure never drops at midnight just because today's
+ * workout hasn't happened yet.
  */
 export function computeStreakFromDates(
   completionDates: Date[],
@@ -111,46 +146,52 @@ export function computeStreakFromDates(
   existingLongestStreak = 0,
   now: Date = new Date()
 ): StreakResult {
-  if (completionDates.length === 0) {
-    return { currentStreak: 0, longestStreak: existingLongestStreak, lastWorkoutAt: null };
+  const sorted = completionDates
+    .filter((d) => d.getTime() <= now.getTime())
+    .sort((a, b) => a.getTime() - b.getTime());
+  if (sorted.length === 0) {
+    return { currentStreak: 0, longestStreak: existingLongestStreak, lastWorkoutAt: null, heat: 0, coolsAt: null };
   }
 
-  const sorted = [...completionDates].sort((a, b) => b.getTime() - a.getTime());
+  const today = todayKey(timeZone, now);
+  let day = dayKeyOf(sorted[0], timeZone);
+  let run = 0;
+  let longestRun = 0;
+  let current = 0;
 
-  // Several workouts in one day are one day of the streak. Descending, so
-  // uniqueDays[0] is the most recent.
-  const uniqueDays = Array.from(new Set(sorted.map((d) => dayKeyOf(d, timeZone)))).sort((a, b) =>
-    b.localeCompare(a)
-  );
-
-  // Walk back from the most recent day for as long as the days are consecutive.
-  let currentStreak = 1;
-  for (let i = 1; i < uniqueDays.length; i++) {
-    if (daysBetween(uniqueDays[i], uniqueDays[i - 1]) !== 1) break;
-    currentStreak++;
-  }
-
-  // A streak whose most recent day is older than yesterday has already lapsed —
-  // today has not been missed yet, so yesterday still counts.
-  if (daysBetween(uniqueDays[0], todayKey(timeZone, now)) > 1) currentStreak = 0;
-
-  // Longest run anywhere in the history, floored at whatever was already
-  // recorded so a pruned history cannot lower it.
-  let longestRun = 1;
-  let run = 1;
-  for (let i = 1; i < uniqueDays.length; i++) {
-    if (daysBetween(uniqueDays[i], uniqueDays[i - 1]) === 1) {
-      run++;
-      longestRun = Math.max(longestRun, run);
-    } else {
-      run = 1;
+  // One forward pass: a pointer into the workouts, the heat just after the
+  // last one passed, and when that was.
+  let next = 0;
+  let heatAfter = 0;
+  let lastAt: number | null = null;
+  while (daysBetween(day, today) >= 0) {
+    const end = day === today ? now : startOfDayInZone(addDays(day, 1), timeZone);
+    while (next < sorted.length && sorted[next].getTime() <= end.getTime()) {
+      const t = sorted[next].getTime();
+      heatAfter = Math.min(1, (lastAt === null ? 0 : decay(heatAfter, t - lastAt)) + FORGE.stoke);
+      lastAt = t;
+      next++;
     }
+    const lit = lastAt !== null && decay(heatAfter, end.getTime() - lastAt) >= FORGE.lit;
+    run = lit ? run + 1 : 0;
+    longestRun = Math.max(longestRun, run);
+    if (day === today) current = run;
+    day = addDays(day, 1);
   }
+
+  const heat = forgeHeatAt(sorted, now);
+  // Solve heat · 2^(−h/halfLife) = lit for h.
+  const coolsAt =
+    heat >= FORGE.lit
+      ? new Date(now.getTime() + Math.log2(heat / FORGE.lit) * FORGE.halfLifeHours * HOUR_MS)
+      : null;
 
   return {
-    currentStreak,
+    currentStreak: current,
     longestStreak: Math.max(longestRun, existingLongestStreak),
-    lastWorkoutAt: sorted[0],
+    lastWorkoutAt: sorted[sorted.length - 1],
+    heat,
+    coolsAt,
   };
 }
 
@@ -238,9 +279,7 @@ export async function recordWorkoutCompletion(
 ): Promise<void> {
   const trainingHours = durationSeconds > 0 ? durationSeconds / 3600 : 0;
 
-  const activeWorkoutReset = clearActiveWorkout
-    ? { activeWorkoutId: null, activeWorkoutData: null, activeWorkoutStartedAt: null }
-    : {};
+  if (clearActiveWorkout) await tx.delete(activeWorkouts).where(eq(activeWorkouts.userId, userId));
 
   await tx
     .insert(userStats)
@@ -258,7 +297,6 @@ export async function recordWorkoutCompletion(
     .onConflictDoUpdate({
       target: userStats.userId,
       set: {
-        ...activeWorkoutReset,
         totalWorkouts: sql`${userStats.totalWorkouts} + 1`,
         totalVolume: sql`${userStats.totalVolume} + ${totals.totalVolume}`,
         totalSets: sql`${userStats.totalSets} + ${totals.totalSets}`,

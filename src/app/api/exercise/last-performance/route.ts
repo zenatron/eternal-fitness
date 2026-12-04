@@ -1,9 +1,8 @@
 import {NextRequest} from 'next/server';
 import { getUserId } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { workoutSessions } from '@/lib/db/schema';
-import { and, desc, eq, isNotNull, sql } from 'drizzle-orm';
-import type { PerformedSet, ExercisePerformance } from '@/types/workout';
+import { setEntries } from '@/lib/db/schema';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { canonicalExerciseKey } from '@/lib/exerciseLookup';
 import { errorResponse, successResponse } from '@/lib/api/response';
 
@@ -17,13 +16,6 @@ import { errorResponse, successResponse } from '@/lib/api/response';
  *
  * GET /api/exercise/last-performance?keys=Bench%20Press,Squat
  */
-
-/**
- * How many recent sessions to scan. The performance blob is large, so this is
- * bounded rather than scanning a full history — an exercise not trained within
- * this window has no useful "last time" to show anyway.
- */
-const SESSION_SCAN_LIMIT = 30;
 
 export interface LastPerformance {
   exerciseKey: string;
@@ -58,62 +50,51 @@ export async function GET(request: NextRequest) {
 
     const wanted = new Set(requestedKeys);
 
-    const sessions = await db
+    // The most recent session per exercise, straight from the set rows: an
+    // exercise last trained two months and forty sessions ago still has a
+    // "last time", which the old 30-session scan of the JSON missed.
+    const rows = await db
       .select({
-        completedAt: workoutSessions.completedAt,
-        // Just the performance map — the template snapshot in the same column
-        // dominates the row size and has no bearing on "last time".
-        performance:
-          sql<Record<string, ExercisePerformance> | null>`${workoutSessions.performanceData} -> 'performance'`,
+        exerciseKey: setEntries.exerciseKey,
+        sessionId: setEntries.sessionId,
+        performedAt: setEntries.performedAt,
+        reps: setEntries.reps,
+        weight: setEntries.weight,
+        durationSeconds: setEntries.durationSeconds,
+        distance: setEntries.distance,
+        rpe: setEntries.rpe,
+        volume: setEntries.volume,
       })
-      .from(workoutSessions)
-      .where(
-        and(
-          eq(workoutSessions.userId, userId),
-          isNotNull(workoutSessions.completedAt)
-        )
-      )
-      .orderBy(desc(workoutSessions.completedAt))
-      .limit(SESSION_SCAN_LIMIT);
+      .from(setEntries)
+      .where(and(
+        eq(setEntries.userId, userId),
+        inArray(setEntries.exerciseKey, [...wanted]),
+        sql`${setEntries.sessionId} = (
+          SELECT s2.session_id FROM set_entries s2
+          WHERE s2.user_id = ${setEntries.userId} AND s2.exercise_key = ${setEntries.exerciseKey}
+          ORDER BY s2.performed_at DESC LIMIT 1
+        )`,
+      ))
+      .orderBy(asc(setEntries.exerciseIndex), asc(setEntries.setIndex));
 
     const performances: Record<string, LastPerformance> = {};
-
-    // Newest first, so the first hit for an exercise is the most recent one.
-    for (const session of sessions) {
-      if (wanted.size === 0) break;
-
-      const performance = session.performance;
-      if (!performance) continue;
-
-      for (const entry of Object.values(performance)) {
-        const key = canonicalExerciseKey(entry.exerciseKey ?? '');
-        if (!wanted.has(key)) continue;
-
-        const completedSets = (entry.sets ?? []).filter(
-          (set: PerformedSet) => set.completed && !set.skipped
-        );
-        if (completedSets.length === 0) continue;
-
-        performances[key] = {
-          exerciseKey: key,
-          performedAt: (session.completedAt ?? new Date()).toISOString(),
-          sets: completedSets.map((set: PerformedSet) => ({
-            reps: set.actualReps,
-            weight: set.actualWeight,
-            duration: set.actualDuration,
-            distance: set.actualDistance,
-            rpe: set.actualRpe,
-          })),
-          bestWeight: completedSets.reduce(
-            (max: number, set: PerformedSet) => Math.max(max, set.actualWeight ?? 0),
-            0
-          ),
-          totalVolume: entry.totalVolume ?? 0,
-        };
-
-        // Found the latest for this exercise; stop looking for it.
-        wanted.delete(key);
-      }
+    for (const row of rows) {
+      const p = (performances[row.exerciseKey] ??= {
+        exerciseKey: row.exerciseKey,
+        performedAt: row.performedAt.toISOString(),
+        sets: [],
+        bestWeight: 0,
+        totalVolume: 0,
+      });
+      p.sets.push({
+        reps: row.reps ?? undefined,
+        weight: row.weight ?? undefined,
+        duration: row.durationSeconds ?? undefined,
+        distance: row.distance ?? undefined,
+        rpe: row.rpe ?? undefined,
+      });
+      p.bestWeight = Math.max(p.bestWeight ?? 0, row.weight ?? 0);
+      p.totalVolume += row.volume;
     }
 
     return successResponse({ performances });

@@ -1,7 +1,8 @@
 import {NextRequest} from 'next/server';
 import { getUserId } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { userStats, workoutTemplates } from '@/lib/db/schema';
+import { workoutTemplates } from '@/lib/db/schema';
+import { clearActiveWorkout, getActiveWorkout, putActiveWorkout } from '@/lib/workout/activeWorkout';
 import { eq, and } from 'drizzle-orm';
 import { ActiveWorkoutSessionData, WorkoutTemplateData } from '@/types/workout';
 import { z } from 'zod';
@@ -25,20 +26,10 @@ export async function POST(request: NextRequest) {
 
     const { templateId, forceRecover } = validationResult.data;
 
-    const [stats] = await db
-      .select({
-        activeWorkoutId: userStats.activeWorkoutId,
-        activeWorkoutData: userStats.activeWorkoutData,
-        activeWorkoutStartedAt: userStats.activeWorkoutStartedAt,
-      })
-      .from(userStats)
-      .where(eq(userStats.userId, userId));
+    const active = await getActiveWorkout(db, userId);
+    if (!active) return errorResponse('No active workout session found to recover', 404);
 
-    if (!stats?.activeWorkoutId || !stats.activeWorkoutData) {
-      return errorResponse('No active workout session found to recover', 404);
-    }
-
-    const currentSessionData = stats.activeWorkoutData as ActiveWorkoutSessionData;
+    const currentSessionData = active.data;
 
     const issues: string[] = [];
     if (!currentSessionData.templateId) issues.push('Missing template ID');
@@ -94,18 +85,11 @@ export async function POST(request: NextRequest) {
         performance: sameTemplate ? currentSessionData.performance || {} : {},
         exerciseProgress: sameTemplate ? currentSessionData.exerciseProgress || {} : {},
         sessionNotes: sameTemplate ? currentSessionData.sessionNotes || '' : '',
-        version: (currentSessionData.version || 0) + 1,
+        version: active.version + 1,
         lastUpdated: new Date(),
       };
 
-      await db
-        .update(userStats)
-        .set({
-          activeWorkoutId: template.id,
-          activeWorkoutData: recoveredSessionData,
-          activeWorkoutStartedAt: recoveredSessionData.startedAt,
-        })
-        .where(eq(userStats.userId, userId));
+      await putActiveWorkout(db, userId, template.id, recoveredSessionData, recoveredSessionData.startedAt);
 
       return successResponse({
         activeSession: recoveredSessionData,
@@ -115,14 +99,7 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    await db
-      .update(userStats)
-      .set({
-        activeWorkoutId: null,
-        activeWorkoutData: null,
-        activeWorkoutStartedAt: null,
-      })
-      .where(eq(userStats.userId, userId));
+    await clearActiveWorkout(db, userId);
 
     return successResponse({
       activeSession: null,

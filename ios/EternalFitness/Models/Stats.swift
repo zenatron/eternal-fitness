@@ -37,7 +37,12 @@ nonisolated struct Dashboard: Decodable, Sendable {
     }
 
     var activityData: [ActivityDay]
+    /// Days the forge has stayed lit, rest days included.
     var streak: Int
+    /// 0…1. Each workout adds heat; it halves every 52 hours.
+    var forgeHeat: Double?
+    /// When the forge goes out if nothing stokes it; nil when it already has.
+    var forgeCoolsAt: Date?
     var progress: Progress
     var recentActivity: [Activity]
     var upcomingWorkouts: [SessionSummary]?
@@ -279,8 +284,14 @@ nonisolated struct LibraryExercise: Decodable, Hashable, Identifiable, Sendable 
     var barbell: Bool
     var defaultBar: String
     var regions: [String: Double]
+    /// Stable id that survives a rename; absent from servers before it existed.
+    var slug: String?
+    /// Set for exercises the person added themselves.
+    var customId: String?
     var id: String { key }
     var isCardio: Bool { exerciseType == "cardio" }
+    var isCustom: Bool { customId != nil }
 }
 
 nonisolated struct LibraryPayload: Decodable, Sendable { var exercises: [LibraryExercise] }
+nonisolated struct CreatedExercise: Decodable, Sendable { var exercise: LibraryExercise }

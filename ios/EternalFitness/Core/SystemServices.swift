@@ -14,7 +14,8 @@ final class LiveActivityController {
     func start(name: String, state: WorkoutActivityAttributes.ContentState) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         if activity != nil { update(name: name, state: state); return }
-        activity = try? Activity.request(attributes: .init(workoutName: name),
+        let accent = UserDefaults.standard.string(forKey: "accent").flatMap(AccentTheme.init(rawValue:)) ?? .forge
+        activity = try? Activity.request(attributes: .init(workoutName: name, accentHex: accent.darkHex),
                                          content: .init(state: state, staleDate: nil),
                                          pushType: nil)
     }

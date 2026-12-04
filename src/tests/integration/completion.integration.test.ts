@@ -115,21 +115,18 @@ test('record then unwind leaves totals exactly where they started', async () => 
 test('deleting a session row via template unwind recomputes the streak', async () => {
   const timeZone = 'UTC';
 
-  // Today and the two days before it, in the user's calendar — recent enough
-  // that the streak has not lapsed. dayKeyOf buckets by UTC here.
-  const today = new Date();
-  const dayKey = (offset: number) => {
-    const d = new Date(today);
-    d.setUTCDate(d.getUTCDate() + offset);
-    return d.toISOString().slice(0, 10);
-  };
-  const days = [dayKey(-2), dayKey(-1), dayKey(0)];
+  // Every third day, ending today, in the user's calendar: close enough
+  // together that the forge stays lit across the gaps. dayKeyOf buckets by
+  // UTC here.
+  // A minute ago, not 17:00 today: the forge ignores workouts in the future.
+  const now = Date.now() - 60_000;
+  const instants = [-6, -3, 0].map(offset => new Date(now + offset * 86_400_000));
 
-  // Three consecutive days of history, inserted directly.
-  for (const day of days) {
+  // Three workouts of history, inserted directly.
+  for (const completedAt of instants) {
     await appDb.insert(workoutSessions).values({
       userId: USER_B,
-      completedAt: new Date(`${day}T17:00:00Z`),
+      completedAt,
       totalVolume: 100, totalSets: 5, totalExercises: 1,
       duration: 1800,
       performanceData: { performance: {}, metrics: {} } as never,
@@ -139,28 +136,29 @@ test('deleting a session row via template unwind recomputes the streak', async (
   const streakBefore = await appDb.transaction(async (tx) =>
     computeStreakFromHistory(tx, USER_B, timeZone, await getStreakBaseline(tx, USER_B))
   );
-  expect(streakBefore.currentStreak).toBe(3);
+  expect(streakBefore.currentStreak).toBe(7);
 
   // Persist what completion would have written, so the longest-streak floor
   // has a recorded value — in the app the workouts were completed before any
-  // deletion, and userStats.longestStreak already said 3.
+  // deletion, and userStats.longestStreak already said 7.
   await appDb.update(userStats).set({
     currentStreak: streakBefore.currentStreak,
     longestStreak: streakBefore.longestStreak,
   }).where(eq(userStats.userId, USER_B));
 
-  // Unwind the middle day and delete its row, mirroring what template deletion
-  // now does, then recompute — the chain is broken, only today remains.
+  // Unwind the middle workout and delete its row, mirroring what template
+  // deletion now does, then recompute — six days cold puts the forge out, so
+  // only today remains.
   await appDb.transaction(async (tx) => {
     await unwindWorkoutCompletion(tx, {
       userId: USER_B, timeZone,
       totals: totals(100, 5, 1),
       durationSeconds: 1800,
-      completionTime: new Date(`${days[1]}T17:00:00Z`),
+      completionTime: instants[1],
     });
     await tx.delete(workoutSessions).where(and(
       eq(workoutSessions.userId, USER_B),
-      eq(workoutSessions.completedAt, new Date(`${days[1]}T17:00:00Z`)),
+      eq(workoutSessions.completedAt, instants[1]),
     ));
     const streak = await computeStreakFromHistory(tx, USER_B, timeZone, await getStreakBaseline(tx, USER_B));
     await tx.update(userStats).set({
@@ -171,9 +169,9 @@ test('deleting a session row via template unwind recomputes the streak', async (
 
   const stats = await getStats(USER_B);
   expect(stats.currentStreak).toBe(1);
-  // The two-day run still happened — the longest is floored at the recorded
+  // The seven-day run still happened — the longest is floored at the recorded
   // value from when the workouts were completed.
-  expect(stats.longestStreak).toBe(3);
+  expect(stats.longestStreak).toBe(7);
 });
 
 test('template rows cascade cleanly for the template-delete path', async () => {

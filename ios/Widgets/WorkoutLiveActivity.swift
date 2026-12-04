@@ -6,20 +6,33 @@ import WidgetKit
 struct EternalWidgets: WidgetBundle {
     var body: some Widget {
         WorkoutLiveActivity()
+        ForgeWidget()
+        OpenWorkoutControl()
+        DoneSetControl()
     }
 }
 
-/// Forge amber; the extension can't read the person's accent choice.
-private let ember = Color(red: 0.93, green: 0.48, blue: 0.09)
+/// The person's accent, carried in the activity's attributes because the
+/// extension can't read the app's settings. Set once at the top of each
+/// presentation; every piece below reads it from the environment.
+private extension EnvironmentValues {
+    @Entry var ember = Color(red: 0.93, green: 0.48, blue: 0.09)
+}
+
+private extension WorkoutActivityAttributes {
+    var ember: Color { let c = accentRGB; return Color(red: c.red, green: c.green, blue: c.blue) }
+}
 
 struct WorkoutLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: WorkoutActivityAttributes.self) { context in
             LockScreenView(name: context.attributes.workoutName, state: context.state)
+                .environment(\.ember, context.attributes.ember)
                 .activityBackgroundTint(nil)
                 .widgetURL(URL(string: "eternalfitness://workout"))
         } dynamicIsland: { context in
             let state = context.state
+            let ember = context.attributes.ember
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     Label(context.attributes.workoutName, systemImage: "flame.fill")
@@ -42,6 +55,7 @@ struct WorkoutLiveActivity: Widget {
                         ActionRow(state: state)
                     }
                     .padding(.horizontal, 4)
+                    .environment(\.ember, ember)
                 }
             } compactLeading: {
                 Image(systemName: state.restEndsAt != nil ? "timer" : "flame.fill").foregroundStyle(ember)
@@ -104,6 +118,7 @@ private struct LockScreenView: View {
 /// What to do now on the left, the clock on the right. The exercise is the
 /// headline; its numbers sit under it in the figure face, as on the set row.
 private struct NowBlock: View {
+    @Environment(\.ember) private var ember
     let state: WorkoutActivityAttributes.ContentState
     let timerSize: Font.TextStyle
 
@@ -145,6 +160,7 @@ private struct NowBlock: View {
 /// One tick per set, lit as it's done. Past a couple of dozen sets the ticks
 /// would be slivers, so it falls back to a plain bar.
 private struct SetTicks: View {
+    @Environment(\.ember) private var ember
     let done: Int
     let total: Int
 
@@ -168,6 +184,7 @@ private struct SetTicks: View {
 /// The two moments you reach for the phone between sets, as buttons that work
 /// without unlocking: tick off the set you just did, or deal with the rest timer.
 private struct ActionRow: View {
+    @Environment(\.ember) private var ember
     let state: WorkoutActivityAttributes.ContentState
 
     var body: some View {

@@ -40,8 +40,16 @@ final class WorkoutController {
     /// When the rest countdown ends; nil when no rest is running.
     private(set) var restEndsAt: Date?
     private(set) var restTotal: TimeInterval = 0
-    private(set) var pendingCompletion: PendingCompletion?
+    /// Finished workouts the server has not confirmed yet, oldest first. A
+    /// queue, not one slot: a second workout finished with no signal used to
+    /// overwrite the first one's only copy.
+    private(set) var pendingCompletions: [PendingCompletion] = []
+    /// Why the server turned the oldest queued workout down, when it answered
+    /// but did not save it. The workout stays queued either way.
+    private(set) var completionProblem: String?
     var lastResult: CompletionResult?
+
+    var hasUnsentWorkouts: Bool { !pendingCompletions.isEmpty }
 
     private let api: APIClient
     private var dirty = false
@@ -54,7 +62,15 @@ final class WorkoutController {
     init(api: APIClient) {
         self.api = api
         active = Storage.load(ActiveSession.self, from: Storage.activeFile)
-        pendingCompletion = Storage.load(PendingCompletion.self, from: Storage.pendingFile)
+        pendingCompletions = Storage.load([PendingCompletion].self, from: Storage.pendingQueueFile) ?? []
+        // Builds before the queue kept a single completion in its own file.
+        if let legacy = Storage.load(PendingCompletion.self, from: Storage.pendingFile) {
+            if !pendingCompletions.contains(where: { $0.idempotencyKey == legacy.idempotencyKey }) {
+                pendingCompletions.insert(legacy, at: 0)
+            }
+            Storage.save(pendingCompletions, to: Storage.pendingQueueFile)
+            Storage.remove(Storage.pendingFile)
+        }
         dirty = Storage.load(Bool.self, from: Storage.dirtyFile) ?? false
     }
 
@@ -75,7 +91,7 @@ final class WorkoutController {
                 setActive(r, dirty: false)
             case (_?, nil):
                 // Finished or discarded on another device.
-                clearLocal(keepPending: pendingCompletion != nil)
+                clearLocal()
             case (let l?, let r?):
                 if l.templateId != r.templateId || abs((l.startedAt ?? .distantPast).timeIntervalSince(r.startedAt ?? .distantPast)) > 1 {
                     setActive(r, dirty: false)
@@ -180,30 +196,48 @@ final class WorkoutController {
             health: HealthWorkoutDraft.make(name: session.templateName, start: started, end: completedAt,
                                             activeSeconds: duration, session: session, lookup: exerciseLookup)
         )
-        pendingCompletion = pending
-        Storage.save(pending, to: Storage.pendingFile)
+        enqueue(pending)
         restEndsAt = nil
         Notifications.cancelRest()
 
         let result = await sendCompletion(pending)
         liveActivity.end()
-        clearLocal(keepPending: result == nil)
+        clearLocal()
         lastResult = result
         return result
     }
 
+    private func enqueue(_ pending: PendingCompletion) {
+        pendingCompletions.removeAll { $0.idempotencyKey == pending.idempotencyKey }
+        pendingCompletions.append(pending)
+        Storage.save(pendingCompletions, to: Storage.pendingQueueFile)
+    }
+
+    private func dequeue(_ key: String) {
+        pendingCompletions.removeAll { $0.idempotencyKey == key }
+        if pendingCompletions.isEmpty { Storage.remove(Storage.pendingQueueFile) }
+        else { Storage.save(pendingCompletions, to: Storage.pendingQueueFile) }
+    }
+
+    /// Sends one finished workout. Returns the server's result, or nil while it
+    /// stays queued. It leaves the queue only when the server confirms the
+    /// workout is saved — now or by an earlier attempt — never on a guess.
     private func sendCompletion(_ pending: PendingCompletion) async -> CompletionResult? {
+        // Servers before 4.1 complete from their stored copy, so bring it up to
+        // date first. Best effort: a current server takes the snapshot below,
+        // and a 404 here (nothing stored) no longer means anything.
+        _ = try? await pushState(pending.snapshot)
         do {
-            // The server builds the logged session from its stored copy, so it
-            // must hold this device's final state first.
-            _ = try await pushState(pending.snapshot)
-            struct Payload: Encodable { let duration: Int; let notes: String; let completedAt: Date }
+            struct Payload: Encodable {
+                let duration: Int; let notes: String; let completedAt: Date; let snapshot: JSONValue
+            }
             let result: CompletionResult = try await api.send(
                 "POST", "api/session/active/complete",
-                body: Payload(duration: pending.duration, notes: pending.notes, completedAt: pending.completedAt),
+                body: Payload(duration: pending.duration, notes: pending.notes, completedAt: pending.completedAt,
+                              snapshot: try Self.snapshotBody(pending.snapshot)),
                 headers: ["Idempotency-Key": pending.idempotencyKey])
-            pendingCompletion = nil
-            Storage.remove(Storage.pendingFile)
+            dequeue(pending.idempotencyKey)
+            completionProblem = nil
             // A replay of a completion already sent carries the same session id,
             // so Health still gets exactly one workout.
             if let id = result.session?.id {
@@ -213,21 +247,50 @@ final class WorkoutController {
                 await HealthSync.shared.record(sessionId: id, draft: draft)
             }
             return result
-        } catch APIError.server(let status, _) where status == 409 || status == 404 {
-            // Already completed elsewhere, or the session is gone: nothing left to send.
-            pendingCompletion = nil
-            Storage.remove(Storage.pendingFile)
-            return CompletionResult(session: nil, achievements: nil, newPRs: nil, workoutXP: nil, totalAwarded: nil, deduplicated: true)
+        } catch let error as APIError {
+            switch error {
+            case .offline, .timedOut, .unauthorized, .notConfigured:
+                // Retried on the next launch or return to the foreground.
+                break
+            case .server(let status, _) where status == 409 || status == 429 || status >= 500:
+                // 409 is the same completion still being written by an earlier
+                // attempt; the retry gets its stored result.
+                break
+            case .server(_, let message):
+                completionProblem = "Your server didn't accept this workout: \(message) It's kept on this phone and will be sent again."
+            case .decoding:
+                // Saved, but the answer was unreadable: it will replay as a duplicate.
+                break
+            }
+            return nil
         } catch {
             return nil
         }
     }
 
-    /// Sends a queued completion. Called on launch and on return to the foreground.
+    /// The workout exactly as this phone holds it, for the server to save.
+    private static func snapshotBody(_ s: ActiveSession) throws -> JSONValue {
+        var body: [String: JSONValue] = [
+            "templateId": .string(s.templateId),
+            "templateName": .string(s.templateName),
+            "originalTemplate": try .from(s.originalTemplate),
+            "performance": try .from(s.performance),
+            "sessionNotes": .string(s.sessionNotes ?? ""),
+            "accumulatedSeconds": .number((s.accumulatedSeconds ?? 0).rounded()),
+        ]
+        if let started = s.startedAt { body["startedAt"] = .string(JSONCoding.isoString(started)) }
+        if let modified = s.modifiedTemplate { body["modifiedTemplate"] = try .from(modified) }
+        return .object(body)
+    }
+
+    /// Sends queued completions, oldest first. Called on launch and on return
+    /// to the foreground. Stops at the first that can't be sent, so they arrive
+    /// in the order they were finished.
     func flushPending() async {
-        guard let pending = pendingCompletion else { return }
-        // The server's copy may be stale; restore ours before completing.
-        if let result = await sendCompletion(pending) { lastResult = result }
+        for pending in pendingCompletions {
+            guard let result = await sendCompletion(pending) else { return }
+            lastResult = result
+        }
     }
 
     // MARK: Timer
@@ -329,7 +392,18 @@ final class WorkoutController {
             }
             let templateSet = exercise.sets.first { $0.id == setId }
             let rest = templateSet?.restTime ?? exercise.restBetweenSets ?? 90
-            if hasWorkLeft { startRest(seconds: rest) } else { skipRest() }
+            if let next = nextUp, let superset = active?.template.superset(containing: exercise.id),
+               superset.exercises.contains(next.exercise.id), next.exercise.id != superset.exercises.first {
+                // Mid-round in a superset: straight on to the next lift, no rest.
+                skipRest()
+            } else if let superset = active?.template.superset(containing: exercise.id), hasWorkLeft {
+                // A superset round is done: one rest for the whole round.
+                startRest(seconds: superset.restBetweenSupersets ?? rest)
+            } else if hasWorkLeft {
+                startRest(seconds: rest)
+            } else {
+                skipRest()
+            }
         }
         refreshLiveActivity()
     }
@@ -408,8 +482,34 @@ final class WorkoutController {
         var template = session.template
         guard template.exercises.count > 1 || isAdhoc else { return }
         template.exercises.removeAll { $0.id == exercise.id }
+        template.normaliseSupersets()
         session.modifiedTemplate = template
         session.performance[exercise.id] = nil
+        commit(session)
+    }
+
+    // MARK: Order and supersets
+
+    /// Reorders the lifts. Sets already done keep their numbers: performance is
+    /// keyed by exercise id, not position.
+    func moveExercises(fromOffsets source: IndexSet, toOffset destination: Int) {
+        editTemplate { $0.moveExercises(fromOffsets: source, toOffset: destination) }
+    }
+
+    func supersetWithNext(_ exercise: TemplateExercise) {
+        editTemplate { $0.supersetWithNext(exercise.id) }
+    }
+
+    func removeFromSuperset(_ exercise: TemplateExercise) {
+        editTemplate { $0.removeFromSuperset(exercise.id) }
+    }
+
+    private func editTemplate(_ change: (inout TemplateData) -> Void) {
+        guard var session = active else { return }
+        var template = session.template
+        change(&template)
+        guard template != session.template else { return }
+        session.modifiedTemplate = template
         commit(session)
     }
 
@@ -437,12 +537,20 @@ final class WorkoutController {
 
     var hasWorkLeft: Bool { nextUp != nil }
 
-    /// The first exercise and set with work left.
+    /// The next set to do. Exercises run in order; a superset runs round by
+    /// round — set 1 of each lift, then set 2 of each — so the next set
+    /// alternates between its lifts.
     var nextUp: (exercise: TemplateExercise, set: PerformedSet)? {
         guard let active else { return nil }
-        for ex in active.template.exercises {
-            let perf = active.performance[ex.id] ?? Self.seed(ex)
-            if let set = perf.sets.first(where: { !$0.completed && !$0.isSkipped }) { return (ex, set) }
+        for block in active.template.blocks {
+            let perfs = block.map { active.performance[$0.id] ?? Self.seed($0) }
+            let rounds = perfs.map(\.sets.count).max() ?? 0
+            for round in 0..<rounds {
+                for (ex, perf) in zip(block, perfs) where perf.sets.indices.contains(round) {
+                    let set = perf.sets[round]
+                    if !set.completed && !set.isSkipped { return (ex, set) }
+                }
+            }
         }
         return nil
     }
@@ -484,7 +592,9 @@ final class WorkoutController {
         Storage.save(dirty, to: Storage.dirtyFile)
     }
 
-    private func clearLocal(keepPending: Bool = false) {
+    /// Drops the in-progress workout. Never touches the completion queue: a
+    /// queued workout leaves it only when the server confirms it.
+    private func clearLocal() {
         syncTask?.cancel()
         active = nil
         dirty = false
@@ -492,7 +602,6 @@ final class WorkoutController {
         syncState = .synced
         Storage.remove(Storage.activeFile)
         Storage.remove(Storage.dirtyFile)
-        if !keepPending { Storage.remove(Storage.pendingFile); pendingCompletion = nil }
         Notifications.cancelRest()
         liveActivity.end()
     }
@@ -662,7 +771,9 @@ nonisolated enum Storage {
         return url
     }
     static var activeFile: URL { directory.appending(path: "active.json") }
+    /// The single-completion file of builds before the queue; read once and migrated.
     static var pendingFile: URL { directory.appending(path: "pending-completion.json") }
+    static var pendingQueueFile: URL { directory.appending(path: "pending-completions.json") }
     static var dirtyFile: URL { directory.appending(path: "dirty.json") }
 
     static func save<T: Encodable>(_ value: T, to url: URL) {

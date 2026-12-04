@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { errorResponse, successResponse } from '@/lib/api/response';
 import { getUserId } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { userStats } from '@/lib/db/schema';
@@ -9,7 +9,7 @@ export async function GET(request: Request) {
   try {
     const userId = await getUserId();
     if (!userId) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return errorResponse('Unauthorized', 401);
     }
 
     const { searchParams } = new URL(request.url);
@@ -102,9 +102,9 @@ export async function GET(request: Request) {
       }
     });
 
-    return NextResponse.json({ records: sorted, total: sorted.length });
+    return successResponse({ records: sorted, total: sorted.length });
   } catch (error) {
     console.error('Error fetching personal records:', error);
-    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
+    return errorResponse('Internal Server Error', 500);
   }
 }

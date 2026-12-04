@@ -54,9 +54,10 @@ EXPOSE 3000
 ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
 
-# /api/auth/check answers 200 JSON without a session by design, so it probes
-# the whole stack (process up, DB reachable) without auth.
+# /api/health runs SELECT 1 and is exempt from auth and rate limiting. It used
+# to probe /api/auth/check, whose shared rate limit anyone could exhaust —
+# turning the probe into a 429 and the container "unhealthy".
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-  CMD curl -fsS http://localhost:3000/api/auth/check || exit 1
+  CMD curl -fsS http://localhost:3000/api/health || exit 1
 
 ENTRYPOINT ["sh", "./scripts/entrypoint.sh"]

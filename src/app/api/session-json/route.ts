@@ -19,9 +19,7 @@ import {
 import { recomputePerformanceVolume } from '@/lib/volume';
 import { snapshotNameSql } from '@/lib/sessionName';
 import { WorkoutTemplateData, ExercisePerformance } from '@/types/workout';
-import { processWorkoutSessionPRs } from '@/utils/personalRecords';
-import { updateUserAchievements, updateUniqueExercisesCount } from '@/lib/achievements';
-import { awardWorkoutXP } from '@/lib/xp';
+import { grantCompletionRewards } from '@/lib/workout/rewards';
 import {
   findIdempotentResponse,
   claimIdempotencyKey,
@@ -140,17 +138,10 @@ export async function POST(request: Request) {
         ? await completeScheduledSession(userId, validatedData, idempotencyKey)
         : await createNewSession(userId, validatedData, idempotencyKey);
 
-    if (idempotencyKey && response.status < 400) {
-      // Stored only after the work succeeded, so a crash mid-request leaves the
-      // key unrecorded and the retry genuinely re-runs.
-      await recordIdempotentResponse(
-        userId,
-        idempotencyKey,
-        ENDPOINT,
-        await response.clone().json()
-      );
-      void pruneIdempotencyKeys();
-    }
+    // Each branch records its own idempotency response (inside its write's
+    // transaction where it has one). This used to store the whole `{ data }`
+    // envelope here, so a replay answered `{ data: { data: … } }`.
+    if (idempotencyKey && response.status < 400) void pruneIdempotencyKeys();
 
     return response;
   } catch (error) {
@@ -216,6 +207,8 @@ async function createNewSession(userId: string, data: z.infer<typeof createSessi
       })
       .returning();
 
+    if (idempotencyKey) await recordIdempotentResponse(userId, idempotencyKey, ENDPOINT, newSession);
+
     return successResponse(newSession, 201);
   } else {
     if (!performance) {
@@ -258,12 +251,6 @@ async function createNewSession(userId: string, data: z.infer<typeof createSessi
         })
         .returning();
 
-      try {
-        await processWorkoutSessionPRs(userId, session.id, normalizedPerformance, templateData, tx, completionTime);
-      } catch (error) {
-        console.error('Error processing PRs:', error);
-      }
-
       const timeZone = await getUserTimeZone(userId, tx);
 
       await recordWorkoutCompletion(tx, {
@@ -284,7 +271,21 @@ async function createNewSession(userId: string, data: z.infer<typeof createSessi
         ),
       });
 
-      return { kind: 'ok' as const, session };
+      // This path used to process records only, so a workout logged through
+      // it earned no XP and unlocked no achievements.
+      const rewards = await grantCompletionRewards(tx, {
+        userId,
+        sessionId: session.id,
+        performance: normalizedPerformance,
+        template: templateData,
+        completedAt: completionTime,
+        completedSets: sessionData.metrics.completedSets,
+      });
+      const saved = { ...session, personalRecords: rewards.newPRs.length, xpAwarded: rewards.workoutXP };
+
+      if (idempotencyKey) await recordIdempotentResponse(userId, idempotencyKey, ENDPOINT, saved, tx);
+
+      return { kind: 'ok' as const, session: saved };
     });
 
     if (newSession.kind === 'replay') {
@@ -394,7 +395,30 @@ async function completeScheduledSession(userId: string, data: z.infer<typeof com
       ),
     });
 
-    return { kind: 'ok' as const, session };
+    // Records, achievements, XP and the idempotency response commit with the
+    // session (see grantCompletionRewards).
+    const rewards = await grantCompletionRewards(tx, {
+      userId,
+      sessionId: session.id,
+      performance: normalizedPerformance,
+      template: templateData,
+      completedAt: completionTime,
+      completedSets: sessionData.metrics.completedSets,
+    });
+
+    const payload = {
+      session: { ...session, personalRecords: rewards.newPRs.length, xpAwarded: rewards.workoutXP },
+      achievements: rewards.achievements,
+      newPRs: rewards.newPRs,
+      workoutXP: rewards.workoutXP,
+      totalAwarded: rewards.totalAwarded,
+    };
+
+    if (idempotencyKey) {
+      await recordIdempotentResponse(userId, idempotencyKey, ENDPOINT, payload, tx);
+    }
+
+    return { kind: 'ok' as const, payload };
   });
 
   if (updatedSession.kind === 'replay') {
@@ -410,59 +434,8 @@ async function completeScheduledSession(userId: string, data: z.infer<typeof com
     return errorResponse('Scheduled session already completed', 409, { scheduledSessionId });
   }
 
-  const session = updatedSession.session;
-
-  // Process PRs outside transaction
-  let newPRs: any[] = [];
-  try {
-    const prResult = await processWorkoutSessionPRs(
-      userId,
-      session.id,
-      normalizedPerformance,
-      templateData,
-      undefined,
-      session.completedAt ?? undefined,
-    );
-    newPRs = prResult.newPRs;
-    if (newPRs.length > 0) {
-      await db
-        .update(workoutSessions)
-        .set({ personalRecords: newPRs.length })
-        .where(eq(workoutSessions.id, session.id));
-    }
-  } catch (prError) {
-    console.error('Error processing PRs for scheduled session:', prError);
-  }
-
-  // Update achievements
-  let achievementResult = { newAchievements: [] as string[], totalAchievements: 0, pointsAwarded: 0, progress: {} as Record<string, number> };
-  try {
-    const exerciseKeys = Object.values(normalizedPerformance).map(p => p.exerciseKey);
-    await updateUniqueExercisesCount(userId, exerciseKeys);
-    achievementResult = await updateUserAchievements(userId);
-  } catch (achievementError) {
-    console.error('Error updating achievements for scheduled session:', achievementError);
-  }
-
-  // Award workout XP
-  let workoutXP = 100;
-  try {
-    workoutXP = await awardWorkoutXP(userId, session.id, { newPRs, completedSets: session.totalSets ?? 0 });
-  } catch (xpError) {
-    console.error('Error awarding workout XP:', xpError);
-  }
-
-  const totalAwarded = achievementResult.pointsAwarded + workoutXP;
-
-  return NextResponse.json({
-    data: {
-      session,
-      achievements: achievementResult,
-      newPRs,
-      workoutXP,
-      totalAwarded,
-    },
-  }, { status: 200 });
+  if (idempotencyKey) void pruneIdempotencyKeys();
+  return NextResponse.json({ data: updatedSession.payload }, { status: 200 });
 }
 
 export async function GET(request: Request) {

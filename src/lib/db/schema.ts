@@ -148,7 +148,9 @@ export const userStats = pgTable(
   'user_stats',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    userId: text('user_id').notNull().unique().references(() => users.id),
+    // Cascade, like every other per-user table: deleting a user used to fail
+    // on these two foreign keys and leave the account half-removed.
+    userId: text('user_id').notNull().unique().references(() => users.id, { onDelete: 'cascade' }),
     totalWorkouts: integer('total_workouts').notNull().default(0),
     totalSets: integer('total_sets').notNull().default(0),
     totalExercises: integer('total_exercises').notNull().default(0),
@@ -157,23 +159,39 @@ export const userStats = pgTable(
     currentStreak: integer('current_streak').notNull().default(0),
     longestStreak: integer('longest_streak').notNull().default(0),
     lastWorkoutAt: timestamp('last_workout_at', { withTimezone: true }),
+    /** The coolsAt the last forge nudge warned about, so each cooling is nudged once. */
+    forgeNudgedFor: timestamp('forge_nudged_for', { withTimezone: true }),
     activeWeeks: integer('active_weeks').notNull().default(0),
     personalRecords: jsonb('personal_records').$type<UserPersonalRecords>(),
     achievements: jsonb('achievements').$type<UserAchievements>(),
     uniqueExercises: integer('unique_exercises').notNull().default(0),
-    activeWorkoutId: text('active_workout_id'),
-    activeWorkoutData: jsonb('active_workout_data').$type<ActiveWorkoutSessionData>(),
-    activeWorkoutStartedAt: timestamp('active_workout_started_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
   },
 );
 
+/**
+ * The workout in progress, one per user at most (the primary key enforces it).
+ *
+ * Lived in three columns on user_stats, so every set synced from the phone
+ * rewrote the user's lifetime-totals row, and its JSONB, under the same lock
+ * completion takes to add a workout to those totals. `version` is the
+ * compare-and-set counter a PATCH must match; it mirrors `data.version`.
+ */
+export const activeWorkouts = pgTable('active_workouts', {
+  userId: text('user_id').primaryKey().references(() => users.id, { onDelete: 'cascade' }),
+  templateId: text('template_id').notNull(),
+  data: jsonb('data').$type<ActiveWorkoutSessionData>().notNull(),
+  startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
+  version: integer('version').notNull().default(1),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+});
+
 export const monthlyStats = pgTable(
   'monthly_stats',
   {
     id: uuid('id').primaryKey().defaultRandom(),
-    userId: text('user_id').notNull().references(() => users.id),
+    userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
     year: integer('year').notNull(),
     month: integer('month').notNull(),
     workoutsCount: integer('workouts_count').notNull().default(0),
@@ -235,6 +253,106 @@ export const pushSubscriptions = pgTable(
   (table) => [index('push_subscriptions_user_id_idx').on(table.userId)],
 );
 
+/**
+ * One row per completed set, written alongside the session's JSON.
+ *
+ * `performanceData` stays the record of what happened, but every per-exercise
+ * question ("last time", "how has my bench moved") used to pull that blob for
+ * the latest N sessions and filter it in JavaScript — bounded scans that
+ * silently missed anything older. These rows answer the same questions with an
+ * index. They are derived: `syncSetEntries` rewrites a session's rows from its
+ * JSON whenever the session is completed or edited, and they go with it.
+ */
+export const setEntries = pgTable(
+  'set_entries',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    sessionId: uuid('session_id').notNull().references(() => workoutSessions.id, { onDelete: 'cascade' }),
+    userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    /** Canonical library key (see canonicalExerciseKey). */
+    exerciseKey: text('exercise_key').notNull(),
+    /** Position of the exercise in the session, then of the set in it. */
+    exerciseIndex: integer('exercise_index').notNull(),
+    setIndex: integer('set_index').notNull(),
+    reps: integer('reps'),
+    weight: doublePrecision('weight'),
+    durationSeconds: doublePrecision('duration_seconds'),
+    distance: doublePrecision('distance'),
+    rpe: doublePrecision('rpe'),
+    perSide: boolean('per_side').notNull().default(false),
+    /** reps × weight × the per-side multiplier, as the session counted it. */
+    volume: doublePrecision('volume').notNull().default(0),
+    /** Copied from the session so history needs no join. */
+    performedAt: timestamp('performed_at', { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    index('set_entries_session_idx').on(table.sessionId),
+    index('set_entries_user_exercise_idx').on(table.userId, table.exerciseKey, table.performedAt.desc()),
+  ],
+);
+
+/**
+ * One row per signed-in app install. The app holds the raw token; only its
+ * SHA-256 is stored, so a database leak cannot be replayed. Revoking a device
+ * deletes its row, and the next request it makes is a 401.
+ *
+ * Replaces handing the app the browser's Auth.js cookie: that expired on the
+ * JWT's schedule, could not be revoked one device at a time, and signed every
+ * phone out together.
+ */
+export const deviceTokens = pgTable(
+  'device_tokens',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull().unique(),
+    /** What the app called itself at sign-in, e.g. "Phil's iPhone". */
+    name: text('name').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+  },
+  (table) => [index('device_tokens_user_id_idx').on(table.userId)],
+);
+
+/**
+ * Lifts a person adds that the built-in library lacks. Workouts store the
+ * exercise by name, as they do for library lifts, so a custom exercise's
+ * history survives deleting its definition here; deleting only removes it
+ * from the picker.
+ */
+export const userExercises = pgTable(
+  'user_exercises',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    /** exerciseSlug(name): unique per person, so "Zercher squat" can't be added twice. */
+    slug: text('slug').notNull(),
+    muscles: text('muscles').array().notNull().default(sql`'{}'::text[]`),
+    equipment: text('equipment').array().notNull().default(sql`'{}'::text[]`),
+    exerciseType: text('exercise_type').notNull().default('strength'),
+    perSide: boolean('per_side').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [unique('user_exercises_user_slug').on(table.userId, table.slug)],
+);
+
+/**
+ * Apple Push Notification service tokens, one per signed-in app install.
+ * Tied to the install's device token, so signing a device out (deleting its
+ * deviceTokens row) also stops its notifications.
+ */
+export const apnsRegistrations = pgTable('apns_registrations', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  deviceId: uuid('device_id').notNull().unique().references(() => deviceTokens.id, { onDelete: 'cascade' }),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  /** The hex token iOS hands the app; it changes on reinstall and restore. */
+  token: text('token').notNull(),
+  /** Debug builds talk to the sandbox, App Store and TestFlight to production. */
+  environment: text('environment').notNull().default('production'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
+}, (table) => [index('apns_registrations_user_id_idx').on(table.userId)]);
+
 // Relations
 export const usersRelations = relations(users, ({ many, one }) => ({
   workoutTemplates: many(workoutTemplates),
@@ -266,9 +384,12 @@ export const monthlyStatsRelations = relations(monthlyStats, ({ one }) => ({
   user: one(users, { fields: [monthlyStats.userId], references: [users.id] }),
 }));
 
-// cuid generator
+/**
+ * Template ids. Was a home-made "cuid" from Date.now() and eight characters
+ * of Math.random(): guessable, and two templates created in the same
+ * millisecond had about one chance in 2.8 trillion of sharing an id, with
+ * no check. Existing ids keep their old form; the column is text.
+ */
 function createId(): string {
-  const timestamp = Date.now().toString(36);
-  const randomPart = Math.random().toString(36).substring(2, 10);
-  return `c${timestamp}${randomPart}`;
+  return crypto.randomUUID();
 }

@@ -23,4 +23,16 @@ nonisolated struct WorkoutActivityAttributes: ActivityAttributes, Sendable {
     }
 
     var workoutName: String
+    /// The person's accent, as its dark-appearance 0xRRGGBB: the extension
+    /// cannot read the app's settings, and the Lock Screen and Dynamic Island
+    /// are dark. Optional so an activity started by an older build decodes.
+    var accentHex: UInt32?
+}
+
+extension WorkoutActivityAttributes {
+    /// Forge amber when the activity carries no accent.
+    nonisolated var accentRGB: (red: Double, green: Double, blue: Double) {
+        let hex = accentHex ?? 0xED7B16
+        return (Double((hex >> 16) & 0xFF) / 255, Double((hex >> 8) & 0xFF) / 255, Double(hex & 0xFF) / 255)
+    }
 }

@@ -4,6 +4,10 @@ import { userStats, workoutSessions, users, monthlyStats, workoutTemplates } fro
 import { eq, sql } from 'drizzle-orm';
 import { PR_TYPES } from '@/types/personalRecords';
 import { getUserTimeZone } from '@/lib/userTimeZone';
+import type { Tx } from '@/lib/workout/completion';
+
+/** The pool, or a transaction handle when the caller needs the writes to be atomic with its own. */
+export type DbClient = typeof db | Tx;
 
 /*
  * Calculate progress for time-of-day achievements (early bird / night owl)
@@ -16,7 +20,7 @@ import { getUserTimeZone } from '@/lib/userTimeZone';
  * read the process zone, which is UTC in the container, so an early-bird
  * workout at 6am in New York was counted as a noon workout.
  */
-async function calculateSessionBasedProgress(userId: string): Promise<{
+async function calculateSessionBasedProgress(userId: string, client: DbClient = db): Promise<{
   earlyBirdCount: number;
   nightOwlCount: number;
   maxTemplateSessions: number;
@@ -25,9 +29,9 @@ async function calculateSessionBasedProgress(userId: string): Promise<{
   cardioSessionsCount: number;
   cardioDurationHours: number;
 }> {
-  const timeZone = await getUserTimeZone(userId);
+  const timeZone = await getUserTimeZone(userId, client === db ? undefined : (client as Tx));
 
-  const sessionRows = await db.execute<{
+  const sessionRows = await client.execute<{
     early_bird: number;
     night_owl: number;
     max_template_sessions: number;
@@ -63,7 +67,7 @@ async function calculateSessionBasedProgress(userId: string): Promise<{
 
   const [sessionAgg] = sessionRows;
 
-  const [setAgg] = await db.execute<{ total_distance: string | number; cardio_seconds: string | number }>(sql`
+  const [setAgg] = await client.execute<{ total_distance: string | number; cardio_seconds: string | number }>(sql`
     SELECT
       COALESCE(SUM((s.value->>'actualDistance')::numeric), 0) AS total_distance,
       COALESCE(SUM((s.value->>'actualDuration')::numeric) FILTER (
@@ -81,7 +85,7 @@ async function calculateSessionBasedProgress(userId: string): Promise<{
   `);
 
   // Best month: query monthly_stats for highest workoutsCount
-  const [bestMonth] = await db
+  const [bestMonth] = await client
     .select({ maxCount: sql<number>`COALESCE(MAX(${monthlyStats.workoutsCount}), 0)` })
     .from(monthlyStats)
     .where(eq(monthlyStats.userId, userId));
@@ -168,68 +172,81 @@ export function calculatePointsForAchievements(achievementIds: string[]): number
   }, 0);
 }
 
-export async function updateUserAchievements(userId: string): Promise<{
+export interface AchievementUpdate {
   newAchievements: string[];
   totalAchievements: number;
   pointsAwarded: number;
   progress: Record<AchievementCategory, number>;
-}> {
-  try {
-    const [stats] = await db.select().from(userStats).where(eq(userStats.userId, userId));
+}
 
-    if (!stats) throw new Error('User stats not found');
+/**
+ * Recomputes progress, unlocks what is now earned and pays its points.
+ *
+ * Throws on failure. Completion routes run it inside their own transaction
+ * (in a savepoint), so an unlock and its points commit with the workout or not
+ * at all — it used to run after the commit, where a failure left a saved
+ * workout with achievements it had earned but never got.
+ */
+export async function applyAchievements(client: DbClient, userId: string): Promise<AchievementUpdate> {
+  const [stats] = await client.select().from(userStats).where(eq(userStats.userId, userId));
 
-    const [user] = await db.select({ useMetric: users.useMetric }).from(users).where(eq(users.id, userId));
-    const useMetric = user?.useMetric ?? true;
+  if (!stats) throw new Error('User stats not found');
 
-    const currentAchievements: UserAchievements = (stats.achievements as UserAchievements) || {
-      unlockedAchievements: [],
-      progress: {},
-      lastUpdated: new Date().toISOString(),
-    };
+  const [user] = await client.select({ useMetric: users.useMetric }).from(users).where(eq(users.id, userId));
+  const useMetric = user?.useMetric ?? true;
 
-    // Calculate session-based progress for new categories
-    const sessionProgress = await calculateSessionBasedProgress(userId);
+  const currentAchievements: UserAchievements = (stats.achievements as UserAchievements) || {
+    unlockedAchievements: [],
+    progress: {},
+    lastUpdated: new Date().toISOString(),
+  };
 
-    const progress = calculateAchievementProgress(stats, sessionProgress);
-    const newlyUnlocked = checkUnlockedAchievements(progress, currentAchievements, useMetric);
+  const sessionProgress = await calculateSessionBasedProgress(userId, client);
 
-    const nowIso = new Date().toISOString();
-    const updatedAchievements: UserAchievements = {
-      unlockedAchievements: newlyUnlocked.length > 0
-        ? [...currentAchievements.unlockedAchievements, ...newlyUnlocked]
-        : currentAchievements.unlockedAchievements,
-      progress,
-      lastUpdated: nowIso,
-      unlockedAt: {
-        ...(currentAchievements.unlockedAt ?? {}),
-        ...Object.fromEntries(newlyUnlocked.map((id) => [id, nowIso])),
-      },
-    };
+  const progress = calculateAchievementProgress(stats, sessionProgress);
+  const newlyUnlocked = checkUnlockedAchievements(progress, currentAchievements, useMetric);
 
-    await db
-      .update(userStats)
-      .set({ achievements: updatedAchievements })
-      .where(eq(userStats.userId, userId));
+  const nowIso = new Date().toISOString();
+  const updatedAchievements: UserAchievements = {
+    unlockedAchievements: newlyUnlocked.length > 0
+      ? [...currentAchievements.unlockedAchievements, ...newlyUnlocked]
+      : currentAchievements.unlockedAchievements,
+    progress,
+    lastUpdated: nowIso,
+    unlockedAt: {
+      ...(currentAchievements.unlockedAt ?? {}),
+      ...Object.fromEntries(newlyUnlocked.map((id) => [id, nowIso])),
+    },
+  };
 
-    // Award points for newly unlocked achievements
-    let pointsAwarded = 0;
-    if (newlyUnlocked.length > 0) {
-      pointsAwarded = calculatePointsForAchievements(newlyUnlocked);
-      if (pointsAwarded > 0) {
-        await db
-          .update(users)
-          .set({ points: sql`${users.points} + ${pointsAwarded}` })
-          .where(eq(users.id, userId));
-      }
+  await client
+    .update(userStats)
+    .set({ achievements: updatedAchievements })
+    .where(eq(userStats.userId, userId));
+
+  let pointsAwarded = 0;
+  if (newlyUnlocked.length > 0) {
+    pointsAwarded = calculatePointsForAchievements(newlyUnlocked);
+    if (pointsAwarded > 0) {
+      await client
+        .update(users)
+        .set({ points: sql`${users.points} + ${pointsAwarded}` })
+        .where(eq(users.id, userId));
     }
+  }
 
-    return {
-      newAchievements: newlyUnlocked,
-      totalAchievements: updatedAchievements.unlockedAchievements.length,
-      pointsAwarded,
-      progress,
-    };
+  return {
+    newAchievements: newlyUnlocked,
+    totalAchievements: updatedAchievements.unlockedAchievements.length,
+    pointsAwarded,
+    progress,
+  };
+}
+
+/** `applyAchievements` on the pool, for callers outside a completion: logs and reports nothing earned on failure. */
+export async function updateUserAchievements(userId: string): Promise<AchievementUpdate> {
+  try {
+    return await applyAchievements(db, userId);
   } catch (error) {
     console.error('Error updating user achievements:', error);
     return { newAchievements: [], totalAchievements: 0, pointsAwarded: 0, progress: {} as Record<AchievementCategory, number> };
@@ -339,11 +356,11 @@ export async function getUserAchievements(userId: string) {
  * "dedication" achievement permanently at 0 and the Active Weeks stat showing
  * zero on the dashboard and profile.
  */
-export async function updateUniqueExercisesCount(userId: string, _exerciseKeys?: string[]) {
-  try {
+export async function applyUniqueExercisesCount(client: DbClient, userId: string): Promise<number> {
+  {
     // `jsonb_each` expands the performance object so distinct exercise keys can
     // be counted by the database.
-    const [exerciseRow] = await db.execute<{ count: number }>(sql`
+    const [exerciseRow] = await client.execute<{ count: number }>(sql`
       SELECT COUNT(DISTINCT perf.value->>'exerciseKey')::int AS count
       FROM ${workoutSessions} ws,
            LATERAL jsonb_each(ws.performance_data->'performance') AS perf
@@ -355,8 +372,8 @@ export async function updateUniqueExercisesCount(userId: string, _exerciseKeys?:
 
     // A week counts as active if it contains at least one completed session —
     // in the user's own calendar, like every other day/week figure.
-    const timeZone = await getUserTimeZone(userId);
-    const [weekRow] = await db.execute<{ count: number }>(sql`
+    const timeZone = await getUserTimeZone(userId, client === db ? undefined : (client as Tx));
+    const [weekRow] = await client.execute<{ count: number }>(sql`
       SELECT COUNT(DISTINCT date_trunc('week', completed_at AT TIME ZONE ${timeZone}))::int AS count
       FROM ${workoutSessions}
       WHERE user_id = ${userId}
@@ -366,12 +383,19 @@ export async function updateUniqueExercisesCount(userId: string, _exerciseKeys?:
     const uniqueExercises = Number(exerciseRow?.count ?? 0);
     const activeWeeks = Number(weekRow?.count ?? 0);
 
-    await db
+    await client
       .update(userStats)
       .set({ uniqueExercises, activeWeeks })
       .where(eq(userStats.userId, userId));
 
     return uniqueExercises;
+  }
+}
+
+/** `applyUniqueExercisesCount` on the pool; logs and returns 0 on failure. */
+export async function updateUniqueExercisesCount(userId: string, _exerciseKeys?: string[]): Promise<number> {
+  try {
+    return await applyUniqueExercisesCount(db, userId);
   } catch (error) {
     console.error('Error updating unique exercises count:', error);
     return 0;

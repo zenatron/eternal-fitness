@@ -39,6 +39,16 @@ const nextConfig = {
       'framer-motion',
     ],
   },
+  /*
+   * /api/v1 is the stable contract for the iOS app: every response is
+   * { data } or { error: { message, details } }. Today it is the same handlers
+   * as /api; when a route has to change shape, the old shape stays on v1 and
+   * the new one goes on v2, so phones that have not updated keep working
+   * against a newer server.
+   */
+  async rewrites() {
+    return [{ source: '/api/v1/:path*', destination: '/api/:path*' }];
+  },
   async headers() {
     return [
       {

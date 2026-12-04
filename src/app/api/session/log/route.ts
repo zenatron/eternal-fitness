@@ -13,9 +13,7 @@ import { z } from 'zod';
 import { performedSetsVolume, recomputePerformanceVolume } from '@/lib/volume';
 import { exercises as staticExercisesData } from '@/lib/exercises';
 import { createWorkoutTemplate, calculateTemplateVolume } from '@/utils/workoutJsonUtils';
-import { processWorkoutSessionPRs } from '@/utils/personalRecords';
-import { updateUserAchievements, updateUniqueExercisesCount } from '@/lib/achievements';
-import { awardWorkoutXP } from '@/lib/xp';
+import { grantCompletionRewards } from '@/lib/workout/rewards';
 import {
   findIdempotentResponse,
   claimIdempotencyKey,
@@ -278,7 +276,30 @@ export async function POST(request: Request) {
         streak,
       });
 
-      return { kind: 'ok' as const, session: createdSession };
+      // Records, achievements, XP and the idempotency response commit with
+      // the session (see grantCompletionRewards).
+      const rewards = await grantCompletionRewards(tx, {
+        userId,
+        sessionId: createdSession.id,
+        performance: effectivePerformance,
+        template: templateData,
+        completedAt: completionTime,
+        completedSets,
+      });
+
+      const payload = {
+        session: { ...createdSession, personalRecords: rewards.newPRs.length, xpAwarded: rewards.workoutXP },
+        achievements: rewards.achievements,
+        newPRs: rewards.newPRs,
+        workoutXP: rewards.workoutXP,
+        totalAwarded: rewards.totalAwarded,
+      };
+
+      if (idempotencyKey) {
+        await recordIdempotentResponse(userId, idempotencyKey, ENDPOINT, payload, tx);
+      }
+
+      return { kind: 'ok' as const, payload };
     });
 
     if (txResult.kind === 'replay') {
@@ -290,67 +311,8 @@ export async function POST(request: Request) {
     if (txResult.kind === 'conflict') {
       return errorResponse('A request with this Idempotency-Key is already in progress or has already completed', 409);
     }
-    const newSession = txResult.session;
-
-    // Process PRs outside transaction
-    let newPRs: any[] = [];
-    const sessionPerf = (newSession.performanceData as any)?.performance;
-    if (sessionPerf && Object.keys(sessionPerf).length > 0 && templateData) {
-      try {
-        const prResult = await processWorkoutSessionPRs(
-          userId,
-          newSession.id,
-          sessionPerf as { [k: string]: ExercisePerformance },
-          templateData,
-          undefined,
-          completionTime,
-        );
-        newPRs = prResult.newPRs;
-        if (newPRs.length > 0) {
-          await db
-            .update(workoutSessions)
-            .set({ personalRecords: newPRs.length })
-            .where(eq(workoutSessions.id, newSession.id));
-        }
-      } catch (prError) {
-        console.error('Error processing PRs for logged session:', prError);
-      }
-    }
-
-    // Update achievements outside transaction
-    let achievementResult = { newAchievements: [] as string[], totalAchievements: 0, pointsAwarded: 0, progress: {} as Record<string, number> };
-    try {
-      const exerciseKeys = sessionPerf ? Object.values(sessionPerf).map((p: any) => p.exerciseKey) : [];
-      await updateUniqueExercisesCount(userId, exerciseKeys);
-      achievementResult = await updateUserAchievements(userId);
-    } catch (achievementError) {
-      console.error('Error updating achievements for logged session:', achievementError);
-    }
-
-    // Award workout XP
-    let workoutXP = 100;
-    try {
-      workoutXP = await awardWorkoutXP(userId, newSession.id, { newPRs, completedSets: newSession.totalSets ?? 0 });
-    } catch (xpError) {
-      console.error('Error awarding workout XP:', xpError);
-    }
-
-    const totalAwarded = achievementResult.pointsAwarded + workoutXP;
-
-    const payload = {
-      session: newSession,
-      achievements: achievementResult,
-      newPRs,
-      workoutXP,
-      totalAwarded,
-    };
-
-    if (idempotencyKey) {
-      // Stored after the work is done, so a crash mid-request leaves the key
-      // unrecorded and the retry genuinely re-runs.
-      await recordIdempotentResponse(userId, idempotencyKey, ENDPOINT, payload);
-      void pruneIdempotencyKeys();
-    }
+    if (idempotencyKey) void pruneIdempotencyKeys();
+    const payload = txResult.payload;
 
     return NextResponse.json({ data: payload }, { status: 201 });
   } catch (error: any) {

@@ -37,6 +37,8 @@ const createExerciseSchema = z.object({
   restBetweenSets: z.number().nonnegative().max(3600).optional(),
   /** Weight is per limb; volume counts it twice. See lib/volume.ts. */
   perSide: z.boolean().optional(),
+  /** Adjacent exercises with the same id form a superset; see supersetsFrom. */
+  supersetGroup: z.string().max(64).optional(),
 });
 
 const createTemplateSchema = z.object({
@@ -96,6 +98,7 @@ export async function POST(request: Request) {
         })),
         instructions: ex.instructions,
         restBetweenSets: ex.restBetweenSets,
+        supersetGroup: ex.supersetGroup,
       };
     });
 

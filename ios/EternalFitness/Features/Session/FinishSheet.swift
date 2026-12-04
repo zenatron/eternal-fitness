@@ -49,7 +49,11 @@ struct FinishSheet: View {
                 }
                 if queued {
                     Section {
-                        Label("No signal. It's saved on this phone and will upload when you're back online.", systemImage: "icloud.slash")
+                        if let problem = workout.completionProblem {
+                            Label(problem, systemImage: "exclamationmark.icloud")
+                        } else {
+                            Label("Not sent yet. It's saved on this phone and will upload when your server can be reached.", systemImage: "icloud.slash")
+                        }
                     }
                 }
             }
@@ -86,7 +90,7 @@ struct FinishSheet: View {
         guard let active = model.workout.active else { return nil }
         // Once anything is ticked, a lift with nothing ticked was added and never done.
         let anyDone = model.workout.totals.done > 0
-        let exercises = active.template.exercises.compactMap { ex -> TemplateDraft.DraftExercise? in
+        var exercises = active.template.exercises.compactMap { ex -> TemplateDraft.DraftExercise? in
             let perf = model.workout.performance(for: ex)
             let done = perf.sets.filter(\.isDone)
             if anyDone && done.isEmpty { return nil }
@@ -96,8 +100,11 @@ struct FinishSheet: View {
             }
             let cardio = model.exercise(ex.exerciseKey)?.isCardio ?? false
             return TemplateDraft.DraftExercise(key: ex.exerciseKey, name: ex.name, cardio: cardio,
-                                               perSide: ex.perSide ?? false, rest: ex.restBetweenSets ?? 90, sets: sets)
+                                               perSide: ex.perSide ?? false, rest: ex.restBetweenSets ?? 90, sets: sets,
+                                               supersetGroup: active.template.superset(containing: ex.id)?.id)
         }
+        // Dropping an unticked lift can strand a superset partner.
+        TemplateDraft.normaliseSupersets(&exercises)
         let name = templateName.trimmingCharacters(in: .whitespaces)
         return TemplateDraft.payload(name: name.isEmpty ? active.templateName : name, description: nil, favorite: false,
                                      workoutType: "strength", difficulty: "intermediate", tags: [], exercises: exercises)

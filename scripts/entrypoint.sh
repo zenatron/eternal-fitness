@@ -26,6 +26,11 @@ until bun run scripts/migrate.ts 2>&1 | tee /tmp/migrate.log; do
   sleep $RETRY_INTERVAL
 done
 
+# Derived rows for sessions saved before set_entries existed. A failure here
+# only leaves older history out of the per-exercise views, so it warns and
+# carries on rather than keeping the app down.
+bun run scripts/backfill-set-entries.ts --if-empty || echo "set_entries backfill failed; continuing."
+
 echo "Starting application..."
 # The standalone server, not `next start`: Next 15 explicitly refuses
 # `next start` against an `output: standalone` build, and it only ever booted

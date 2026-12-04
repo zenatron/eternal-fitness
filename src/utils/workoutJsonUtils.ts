@@ -14,6 +14,7 @@ import {
   SetType,
   WorkoutType,
   Difficulty,
+  Superset,
 } from '@/types/workout';
 
 // ============================================================================
@@ -42,6 +43,11 @@ export function createWorkoutTemplate(
     instructions?: string;
     restBetweenSets?: number;
     perSide?: boolean;
+    /**
+     * Exercises sharing a group id, and adjacent in the list, are one
+     * superset. Any id string works; it only has to match its partners.
+     */
+    supersetGroup?: string;
   }>,
   options: {
     description?: string;
@@ -87,8 +93,41 @@ export function createWorkoutTemplate(
     exercises: workoutExercises,
     structure: {
       main: workoutExercises.map(ex => ex.id),
+      ...(supersetsFrom(exercises, workoutExercises).length > 0
+        ? { supersets: supersetsFrom(exercises, workoutExercises) }
+        : {}),
     },
   };
+}
+
+/**
+ * Supersets from per-exercise group ids: each run of adjacent exercises with
+ * the same id is one superset. A run of one is not a superset, and an id
+ * reused further down the list starts a separate one.
+ */
+export function supersetsFrom(
+  input: Array<{ supersetGroup?: string }>,
+  built: Array<{ id: string }>
+): Superset[] {
+  const out: Superset[] = [];
+  let run: string[] = [];
+  let runGroup: string | undefined;
+  const flush = () => {
+    if (run.length >= 2) out.push({ id: `superset-${out.length + 1}`, name: 'Superset', exercises: run });
+    run = [];
+  };
+  input.forEach((ex, i) => {
+    const group = ex.supersetGroup || undefined;
+    if (group && group === runGroup) {
+      run.push(built[i].id);
+    } else {
+      flush();
+      runGroup = group;
+      if (group) run = [built[i].id];
+    }
+  });
+  flush();
+  return out;
 }
 
 /**

@@ -1,5 +1,5 @@
 import { formatVolume } from '@/utils/formatters';
-import { NextResponse } from 'next/server';
+import { errorResponse, successResponse } from '@/lib/api/response';
 import { getUserId } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { users, userStats, monthlyStats, workoutSessions } from '@/lib/db/schema';
@@ -13,23 +13,10 @@ import { sessionDisplayName, snapshotNameSql } from '@/lib/sessionName';
 /** The dashboard card only ever renders a few of these. */
 const UPCOMING_WORKOUTS_LIMIT = 10;
 
-/**
- * Fallback streak, used only when no `userStats` row exists yet.
- *
- * Delegates to the shared rules in `lib/workout/completion.ts` rather than
- * carrying a fourth hand-rolled implementation. The version that used to live
- * here counted in UTC days and disagreed with the stored streak for anyone not
- * on UTC — the same figure computed two ways, differing by a day.
- */
-function calculateStreak(sessionDates: Date[], timeZone: string): number {
-  if (!sessionDates.length) return 0;
-  return computeStreakFromDates(sessionDates, timeZone).currentStreak;
-}
-
 export async function GET() {
   try {
     const userId = await getUserId();
-    if (!userId) return new NextResponse('Unauthorized', { status: 401 });
+    if (!userId) return errorResponse('Unauthorized', 401);
 
     // Explicit projections: `select()` with no columns pulled whole rows on
     // every dashboard load, including the dashboardConfig, achievements and
@@ -45,7 +32,7 @@ export async function GET() {
       })
       .from(users)
       .where(eq(users.id, userId));
-    if (!user) return new NextResponse('User not found', { status: 404 });
+    if (!user) return errorResponse('User not found', 404);
 
     // Every "which day?" below is answered in this zone. Falls back to UTC,
     // which is what this route silently assumed for every user before.
@@ -65,14 +52,14 @@ export async function GET() {
      * known, so they run as one parallel batch — each used to be awaited in
      * sequence, five round trips on the app's heaviest endpoint.
      */
-    const [statsRows, monthly, recentSessions, sessionsLast30Days, upcomingWorkouts] = await Promise.all([
+    const [statsRows, monthly, recentSessions, sessionsLast30Days, upcomingWorkouts, allCompletions] = await Promise.all([
       db
         .select({
           totalWorkouts: userStats.totalWorkouts,
           totalExercises: userStats.totalExercises,
           totalVolume: userStats.totalVolume,
           totalTrainingHours: userStats.totalTrainingHours,
-          currentStreak: userStats.currentStreak,
+          longestStreak: userStats.longestStreak,
           activeWeeks: userStats.activeWeeks,
           personalRecords: userStats.personalRecords,
         })
@@ -146,6 +133,15 @@ export async function GET() {
         with: { workoutTemplate: { columns: { id: true, name: true } } },
         limit: UPCOMING_WORKOUTS_LIMIT,
       }),
+
+      // The forge is computed live: the stored currentStreak is only written
+      // at completion, so it never cooled on its own and read "12" to someone
+      // who had stopped training a fortnight ago. One timestamp column per
+      // workout is cheap even for years of history.
+      db
+        .select({ completedAt: workoutSessions.completedAt })
+        .from(workoutSessions)
+        .where(and(eq(workoutSessions.userId, userId), isNotNull(workoutSessions.completedAt))),
     ]);
 
     const stats = statsRows[0];
@@ -174,11 +170,11 @@ export async function GET() {
       activityData.push({ date: day, completed: completedDays.has(day) });
     }
 
-    let currentStreak = stats?.currentStreak || 0;
-    if (!stats) {
-      const allSessionDates = sessionsLast30Days.map(s => s.completedAt).filter(Boolean) as Date[];
-      currentStreak = calculateStreak(allSessionDates, timeZone);
-    }
+    const forge = computeStreakFromDates(
+      allCompletions.map(s => s.completedAt!),
+      timeZone,
+      stats?.longestStreak ?? 0,
+    );
 
     let personalRecordsCount = 0;
     if (stats?.personalRecords) {
@@ -196,7 +192,12 @@ export async function GET() {
 
     const dashboardData = {
       activityData,
-      streak: currentStreak,
+      // Days the forge has stayed lit, rest days included.
+      streak: forge.currentStreak,
+      longestStreak: forge.longestStreak,
+      // 0…1, and when it will drop below lit if nothing stokes it.
+      forgeHeat: Math.round(forge.heat * 1000) / 1000,
+      forgeCoolsAt: forge.coolsAt?.toISOString() ?? null,
       progress: {
         workoutsCompleted: stats?.totalWorkouts || 0,
         personalRecords: personalRecordsCount,
@@ -258,12 +259,9 @@ export async function GET() {
       level: getLevel(user.points || 0),
     };
 
-    return NextResponse.json(dashboardData);
+    return successResponse(dashboardData);
   } catch (error) {
     console.error('Dashboard API error:', error);
-    return new NextResponse(
-      JSON.stringify({ error: { message: 'Internal Server Error' } }),
-      { status: 500, headers: { 'Content-Type': 'application/json' } },
-    );
+    return errorResponse('Internal Server Error', 500);
   }
 }

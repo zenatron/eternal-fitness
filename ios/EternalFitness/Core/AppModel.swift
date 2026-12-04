@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SwiftUI
+import WidgetKit
 
 /// App-wide state: who is signed in, their preferences, and the data most
 /// screens share (templates, the exercise library, recovery).
@@ -25,6 +26,8 @@ final class AppModel {
     var recovery: [BodyRegion: RegionRecovery] = [:]
     var accent: AccentTheme = .forge
     var needsSignIn = false
+    /// A server named by an invite link, waiting for the sign-in screen to check it.
+    var invitedServer: URL?
     /// Bumped after a write that changes history, so list screens reload.
     var historyRevision = 0
 
@@ -64,6 +67,19 @@ final class AppModel {
         async let w: Void = workout.reconcile()
         _ = await (p, t, l, r, w)
         await syncTimeZone()
+        // Push goes to installs, so only token sign-ins register.
+        if session.token != nil {
+            let api = self.api
+            PushRegistration.shared.upload = { token in
+                #if DEBUG
+                let environment = "sandbox"
+                #else
+                let environment = "production"
+                #endif
+                try? await api.sendIgnoringResult("POST", "api/push/apns", body: ["token": token, "environment": environment])
+            }
+            await PushRegistration.registerIfAllowed()
+        }
     }
 
     func loadProfile() async {
@@ -80,6 +96,27 @@ final class AppModel {
 
     func loadLibrary() async {
         if let payload: LibraryPayload = try? await api.get("api/exercises") { setLibrary(payload.exercises) }
+    }
+
+    struct NewExercise: Encodable {
+        var name: String
+        var muscles: [String]
+        var equipment: [String]
+        var exerciseType: String
+        var perSide: Bool
+    }
+
+    /// Adds a custom exercise and puts it straight into the library.
+    func addExercise(_ new: NewExercise) async throws -> LibraryExercise {
+        let created: CreatedExercise = try await api.send("POST", "api/exercises", body: new)
+        setLibrary(library + [created.exercise])
+        return created.exercise
+    }
+
+    func deleteExercise(_ exercise: LibraryExercise) async {
+        guard let id = exercise.customId else { return }
+        setLibrary(library.filter { $0.key != exercise.key })
+        try? await api.sendIgnoringResult("DELETE", "api/exercises/\(id)")
     }
 
     func loadRecovery() async {
@@ -135,12 +172,36 @@ final class AppModel {
 
     func signOut() {
         Task { await workout.discardLocalOnly() }
+        // Revoke this install's token on the server too, so it is not left
+        // valid in the devices list. Best effort: offline, it stays until
+        // revoked from another device.
+        if let token = session.token {
+            let api = self.api
+            // The token is cleared below before this runs, so it goes explicitly.
+            Task { try? await api.sendIgnoringResult("DELETE", "api/devices/current", headers: ["Authorization": "Bearer \(token)"]) }
+        }
+        PushRegistration.shared.forget()
         session.signOut()
         ResponseCache.clear()
+        WidgetSnapshot.remove()
+        WidgetCenter.shared.reloadAllTimelines()
         profile = nil
         templates = []
         recovery = [:]
         needsSignIn = true
+    }
+
+    /// Hands Today's forge and best-fit template to the widgets. Reloads their
+    /// timelines only when something they show has changed.
+    func publishWidgetSnapshot(_ d: Dashboard) {
+        let best = suggestions.first
+        let next = WidgetSnapshot(streak: d.streak, heat: d.forgeHeat ?? 0, heatAt: .now, coolsAt: d.forgeCoolsAt,
+                                  suggestion: best?.template.name, readiness: best?.score)
+        let previous = WidgetSnapshot.load()
+        next.save()
+        if previous?.streak != next.streak || previous?.coolsAt != next.coolsAt || previous?.suggestion != next.suggestion {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
     }
 
     /// Templates ranked by how recovered their muscles are, best first.
@@ -159,6 +220,7 @@ extension WorkoutController {
         Storage.remove(Storage.activeFile)
         Storage.remove(Storage.dirtyFile)
         Storage.remove(Storage.pendingFile)
+        Storage.remove(Storage.pendingQueueFile)
     }
 }
 

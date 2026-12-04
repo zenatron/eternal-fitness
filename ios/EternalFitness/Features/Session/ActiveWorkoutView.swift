@@ -14,6 +14,7 @@ struct ActiveWorkoutView: View {
     @State private var confirmDiscard = false
     @State private var lastTime: [String: LastPerformance] = [:]
     @State private var notesFor: TemplateExercise?
+    @State private var reordering = false
 
     struct SetRef: Identifiable, Hashable {
         let exerciseId: String
@@ -37,7 +38,10 @@ struct ActiveWorkoutView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
             .navigationDestination(for: ExerciseRoute.self) { ExerciseDetailView(exerciseKey: $0.key) }
-            .safeAreaInset(edge: .bottom) { bottomBar }
+            // A safe-area bar, not an inset: the system fades the list beneath it
+            // with the scroll edge effect, so the rest countdown's glass stays
+            // clear glass and still reads over big exercise titles.
+            .safeAreaBar(edge: .bottom) { bottomBar }
             .sheet(item: $editing) { ref in
                 if let ex = workout.active?.template.exercises.first(where: { $0.id == ref.exerciseId }) {
                     SetEditSheet(exercise: ex, setId: ref.setId, lastTime: lastTime[ex.exerciseKey])
@@ -56,6 +60,10 @@ struct ActiveWorkoutView: View {
                 FinishSheet { dismiss() }
                     .presentationDetents(workout.isAdhoc ? [.large] : [.fraction(0.72), .large])
                     .presentationBackground(Theme.background)
+            }
+            .sheet(isPresented: $reordering) {
+                ReorderExercisesSheet()
+                    .presentationDetents([.medium, .large])
             }
             .sheet(item: $notesFor) { ex in
                 ExerciseNotesSheet(exercise: ex)
@@ -84,6 +92,9 @@ struct ActiveWorkoutView: View {
                     workout.isRunning ? Label("Pause timer", systemImage: "pause") : Label("Resume timer", systemImage: "play")
                 }
                 Button { addingExercise = true } label: { Label("Add exercise", systemImage: "plus") }
+                if (workout.active?.template.exercises.count ?? 0) > 1 {
+                    Button { reordering = true } label: { Label("Reorder and superset", systemImage: "arrow.up.arrow.down") }
+                }
                 Divider()
                 Button(role: .destructive) { confirmDiscard = true } label: { Label("Discard workout", systemImage: "trash") }
             } label: { Image(systemName: "ellipsis") }
@@ -139,6 +150,9 @@ struct ActiveWorkoutView: View {
         let perf = workout.performance(for: ex)
         let cardio = model.exercise(ex.exerciseKey)?.isCardio ?? (ex.sets.first?.targetReps == nil && ex.sets.first?.targetDuration != nil)
         let doneCount = perf.sets.filter(\.isDone).count
+        let template = workout.active?.template
+        let superset = template?.superset(containing: ex.id)
+        let mark = template.flatMap { SupersetMark.of(ex.id, in: $0) }
         Section {
             ForEach(Array(perf.sets.enumerated()), id: \.element.setId) { index, set in
                 SetRow(index: index, set: set, cardio: cardio, metric: model.useMetric,
@@ -148,7 +162,7 @@ struct ActiveWorkoutView: View {
                 } onEdit: {
                     editing = SetRef(exerciseId: ex.id, setId: set.setId)
                 }
-                .listRowBackground(Theme.card)
+                .listRowBackground(SupersetRowBackground(linked: superset != nil))
                 .swipeActions(edge: .trailing) {
                     if perf.sets.count > 1 {
                         Button(role: .destructive) { workout.removeSet(from: ex, setId: set.setId) } label: { Label("Delete", systemImage: "trash") }
@@ -162,9 +176,15 @@ struct ActiveWorkoutView: View {
             Button { workout.addSet(to: ex) } label: {
                 Label("Add set", systemImage: "plus").font(.subheadline.weight(.medium))
             }
-            .listRowBackground(Theme.card)
+            .listRowBackground(SupersetRowBackground(linked: superset != nil))
         } header: {
             HStack(alignment: .firstTextBaseline) {
+                if let mark {
+                    Text(mark)
+                        .font(.figure(.headline, weight: .bold))
+                        .foregroundStyle(.tint)
+                        .accessibilityLabel("Superset \(mark)")
+                }
                 NavigationLink(value: ExerciseRoute(key: ex.exerciseKey)) {
                     Text(ex.name).font(.title3.weight(.semibold)).foregroundStyle(Color(.label))
                 }
@@ -173,6 +193,18 @@ struct ActiveWorkoutView: View {
                 Text("\(doneCount)/\(perf.sets.count)").font(.subheadline).monospacedDigit().foregroundStyle(Color(.secondaryLabel))
                 Menu {
                     Button { notesFor = ex } label: { Label(perf.exerciseNotes == nil ? "Add note" : "Edit note", systemImage: "note.text") }
+                    if let template, let i = template.exercises.firstIndex(where: { $0.id == ex.id }),
+                       i + 1 < template.exercises.count,
+                       superset == nil || superset != template.superset(containing: template.exercises[i + 1].id) {
+                        Button { withAnimation(.snappy) { workout.supersetWithNext(ex) } } label: {
+                            Label("Superset with \(template.exercises[i + 1].name)", systemImage: "link")
+                        }
+                    }
+                    if superset != nil {
+                        Button { withAnimation(.snappy) { workout.removeFromSuperset(ex) } } label: {
+                            Label("Remove from superset", systemImage: "link.badge.plus")
+                        }
+                    }
                     if (workout.active?.template.exercises.count ?? 0) > 1 {
                         Button(role: .destructive) { workout.removeExercise(ex) } label: { Label("Remove exercise", systemImage: "trash") }
                     }
@@ -184,6 +216,9 @@ struct ActiveWorkoutView: View {
             .textCase(nil)
         } footer: {
             VStack(alignment: .leading, spacing: 2) {
+                if let superset, superset.exercises.last == ex.id {
+                    Text("Rest after each round of the superset, not between its lifts.")
+                }
                 if let last = lastTime[ex.exerciseKey], !last.sets.isEmpty {
                     Text("Last time: " + last.summary(cardio: cardio, metric: model.useMetric))
                 }
@@ -405,9 +440,9 @@ struct RestBar: View {
                 .buttonBorderShape(.capsule)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                // Read mid-set over big exercise titles: the glass carries the page colour
-                // so what scrolls beneath can't compete with the countdown.
-                .background(Theme.background.opacity(0.82), in: .rect(cornerRadius: 24, style: .continuous))
+                // Plain Liquid Glass. The bar sits in a safeAreaBar, whose scroll edge
+                // effect keeps what scrolls beneath from competing with the countdown;
+                // an opaque fill here turned the glass into a grey slab.
                 .glassEffect(.regular, in: .rect(cornerRadius: 24, style: .continuous))
                 .sensoryFeedback(.selection, trigger: restTaps)
                 .onChange(of: remaining <= 0) { _, done in if done { workout.restFinished() } }
@@ -457,5 +492,91 @@ struct WorkoutAccessory: View {
         .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .accessibilityLabel("Open \(workout.active?.templateName ?? "workout"), in progress")
         .accessibilityValue(workout.nextUp.map { "Next: \($0.exercise.name)" } ?? "")
+    }
+}
+
+/// "A1", "A2", "B1": a superset's letter (in order among the workout's
+/// supersets) and the lift's place in it — how programmes write them.
+enum SupersetMark {
+    static func of(_ exerciseId: String, in template: TemplateData) -> String? {
+        let ordered = template.blocks.filter { $0.count > 1 }
+        for (n, block) in ordered.enumerated() {
+            if let i = block.firstIndex(where: { $0.id == exerciseId }) {
+                let letter = String(UnicodeScalar(UInt8(65 + n % 26)))
+                return "\(letter)\(i + 1)"
+            }
+        }
+        return nil
+    }
+}
+
+/// A card row, with the accent rail down its leading edge when the lift is in
+/// a superset, so its sections read as one block.
+struct SupersetRowBackground: View {
+    let linked: Bool
+    var body: some View {
+        Theme.card.overlay(alignment: .leading) {
+            if linked { Rectangle().fill(.tint).frame(width: 4).accessibilityHidden(true) }
+        }
+    }
+}
+
+/// The lifts in order, to drag into a new one, and to link into supersets.
+struct ReorderExercisesSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let workout = model.workout
+        let template = workout.active?.template
+        let exercises = template?.exercises ?? []
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(Array(exercises.enumerated()), id: \.element.id) { index, ex in
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(ex.name).font(.body.weight(.medium))
+                                Text(subtitle(ex, template: template)).font(.footnote).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if index + 1 < exercises.count {
+                                let linked = template.map { t in
+                                    t.superset(containing: ex.id).map { $0.exercises.contains(exercises[index + 1].id) } ?? false
+                                } ?? false
+                                Button {
+                                    withAnimation(.snappy) {
+                                        if linked { workout.removeFromSuperset(exercises[index + 1]) } else { workout.supersetWithNext(ex) }
+                                    }
+                                } label: {
+                                    Image(systemName: linked ? "link.circle.fill" : "link.circle")
+                                        .font(.title2)
+                                        .foregroundStyle(linked ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                                        .frame(minWidth: 44, minHeight: 44)
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel(linked ? "Unlink from \(exercises[index + 1].name)" : "Superset with \(exercises[index + 1].name)")
+                            }
+                        }
+                        .listRowBackground(SupersetRowBackground(linked: template?.superset(containing: ex.id) != nil))
+                    }
+                    .onMove { workout.moveExercises(fromOffsets: $0, toOffset: $1) }
+                } footer: {
+                    Text("Drag to reorder. Link a lift to the one below to superset them: one set of each per round, resting after the round.")
+                }
+            }
+            .environment(\.editMode, .constant(.active))
+            .scrollContentBackground(.hidden)
+            .background(Theme.background)
+            .navigationTitle("Order")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+    }
+
+    private func subtitle(_ ex: TemplateExercise, template: TemplateData?) -> String {
+        let sets = Format.count(ex.sets.count, "set")
+        guard let template, let mark = SupersetMark.of(ex.id, in: template) else { return sets }
+        return "Superset \(mark) · \(sets)"
     }
 }

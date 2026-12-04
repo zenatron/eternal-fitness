@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct EternalFitnessApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var model = AppModel()
     @Environment(\.scenePhase) private var scenePhase
 
@@ -34,6 +35,12 @@ struct RootView: View {
             }
         }
         .animation(.default, value: model.session.isSignedIn)
+        .onOpenURL { url in
+            // An invite only fills in the address on the sign-in screen. A
+            // signed-in app never switches servers because a link said so.
+            guard let server = Session.server(fromInvite: url), !model.session.isSignedIn else { return }
+            model.invitedServer = server
+        }
     }
 }
 
@@ -73,8 +80,25 @@ struct MainTabs: View {
             FinishedSheet(result: box.result)
         }
         .onOpenURL { url in
-            if url.host() == "workout" { showWorkout = model.workout.active != nil }
+            switch url.host() {
+            case "workout": showWorkout = model.workout.active != nil
+            case "today": tab = .today
+            default: break
+            }
         }
+        .onAppear {
+            WorkoutIntentBridge.openWorkout = { openWorkoutFromIntent() }
+            if WorkoutIntentBridge.openRequested {
+                WorkoutIntentBridge.openRequested = false
+                openWorkoutFromIntent()
+            }
+        }
+    }
+
+    /// The control and Siri shortcut: the running workout, else the list to
+    /// start one from.
+    private func openWorkoutFromIntent() {
+        if model.workout.active != nil { showWorkout = true } else { tab = .workouts }
     }
 }
 

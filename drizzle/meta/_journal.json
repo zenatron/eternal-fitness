@@ -64,6 +64,55 @@
       "when": 1796428800000,
       "tag": "0008_session_xp_awarded",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796515200000,
+      "tag": "0009_set_entries",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796518800000,
+      "tag": "0010_device_tokens",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796522400000,
+      "tag": "0011_active_workouts",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796526000000,
+      "tag": "0012_user_cascades",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796529600000,
+      "tag": "0013_user_exercises",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796533200000,
+      "tag": "0014_apns",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1796536800000,
+      "tag": "0015_forge_nudge",
+      "breakpoints": true
     }
   ]
 }

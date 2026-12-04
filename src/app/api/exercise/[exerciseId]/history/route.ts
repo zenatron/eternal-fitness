@@ -1,9 +1,8 @@
 import {NextRequest} from 'next/server';
 import { getUserId } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { workoutSessions, userStats } from '@/lib/db/schema';
-import { and, desc, eq, isNotNull, sql } from 'drizzle-orm';
-import type { PerformedSet, ExercisePerformance } from '@/types/workout';
+import { setEntries, userStats } from '@/lib/db/schema';
+import { and, asc, desc, eq } from 'drizzle-orm';
 import type { UserPersonalRecords, ExercisePR } from '@/types/personalRecords';
 import { canonicalExerciseKey, exerciseDisplayName, resolveExercise } from '@/lib/exerciseLookup';
 import { bestOneRepMax } from '@/utils/oneRepMax';
@@ -20,11 +19,7 @@ import { errorResponse, successResponse } from '@/lib/api/response';
  * GET /api/exercise/:exerciseId/history?limit=200
  */
 
-/**
- * Sessions scanned. Deliberately much larger than the 30 last-performance uses:
- * a trend is the point here, and a lifter training four times a week covers
- * about a year at this bound.
- */
+/** Sessions returned: about a year for someone training four times a week. */
 const DEFAULT_LIMIT = 200;
 const MAX_LIMIT = 500;
 
@@ -61,57 +56,58 @@ export async function GET(
       ? Math.min(Math.max(requested, 1), MAX_LIMIT)
       : DEFAULT_LIMIT;
 
-    const [sessions, stats] = await Promise.all([
+    const [rows, stats] = await Promise.all([
+      // Indexed on (user, exercise, date), so this no longer scans a bounded
+      // window of whole sessions and misses anything older. Sets per session
+      // are few; the row cap only guards a pathological history.
       db
         .select({
-          id: workoutSessions.id,
-          completedAt: workoutSessions.completedAt,
-          // Extract just the performance map server-side: the template snapshot
-          // alongside it in the same column dominates the row size and is
-          // irrelevant to a per-exercise history.
-          performance:
-            sql<Record<string, ExercisePerformance> | null>`${workoutSessions.performanceData} -> 'performance'`,
+          sessionId: setEntries.sessionId,
+          performedAt: setEntries.performedAt,
+          reps: setEntries.reps,
+          weight: setEntries.weight,
+          durationSeconds: setEntries.durationSeconds,
+          distance: setEntries.distance,
+          volume: setEntries.volume,
         })
-        .from(workoutSessions)
-        .where(and(eq(workoutSessions.userId, userId), isNotNull(workoutSessions.completedAt)))
-        .orderBy(desc(workoutSessions.completedAt))
-        .limit(limit),
+        .from(setEntries)
+        .where(and(eq(setEntries.userId, userId), eq(setEntries.exerciseKey, key)))
+        .orderBy(desc(setEntries.performedAt), asc(setEntries.exerciseIndex), asc(setEntries.setIndex))
+        .limit(limit * 40),
       db
         .select({ personalRecords: userStats.personalRecords })
         .from(userStats)
         .where(eq(userStats.userId, userId)),
     ]);
 
-    const history: ExerciseHistoryPoint[] = [];
-
-    for (const session of sessions) {
-      const performance = session.performance;
-      if (!performance) continue;
-
-      for (const entry of Object.values(performance)) {
-        if (canonicalExerciseKey(entry.exerciseKey ?? '') !== key) continue;
-
-        const done = (entry.sets ?? []).filter(
-          (set: PerformedSet) => set.completed && !set.skipped
-        );
-        if (done.length === 0) continue;
-
-        const best = bestOneRepMax(done);
-
-        history.push({
-          sessionId: session.id,
-          performedAt: (session.completedAt ?? new Date()).toISOString(),
-          oneRepMax: best?.oneRepMax ?? null,
-          bestSet: best ? { weight: best.weight, reps: best.reps } : null,
-          heaviest: done.reduce((m, s) => Math.max(m, s.actualWeight ?? 0), 0),
-          volume: entry.totalVolume ?? 0,
-          sets: done.length,
-          totalReps: done.reduce((t, s) => t + (s.actualReps ?? 0), 0),
-          duration: done.reduce((t, s) => t + (s.actualDuration ?? 0), 0),
-          distance: done.reduce((t, s) => t + (s.actualDistance ?? 0), 0),
-        });
-      }
+    // Newest first, one point per session, up to `limit` sessions.
+    const bySession = new Map<string, typeof rows>();
+    for (const row of rows) {
+      const list = bySession.get(row.sessionId);
+      if (list) list.push(row);
+      else if (bySession.size < limit) bySession.set(row.sessionId, [row]);
     }
+
+    const history: ExerciseHistoryPoint[] = [];
+    for (const [sessionId, sets] of bySession) {
+      const best = bestOneRepMax(sets.map(s => ({
+        completed: true, skipped: false,
+        actualWeight: s.weight ?? undefined, actualReps: s.reps ?? undefined,
+      })));
+      history.push({
+        sessionId,
+        performedAt: sets[0].performedAt.toISOString(),
+        oneRepMax: best?.oneRepMax ?? null,
+        bestSet: best ? { weight: best.weight, reps: best.reps } : null,
+        heaviest: sets.reduce((m, s) => Math.max(m, s.weight ?? 0), 0),
+        volume: sets.reduce((t, s) => t + s.volume, 0),
+        sets: sets.length,
+        totalReps: sets.reduce((t, s) => t + (s.reps ?? 0), 0),
+        duration: sets.reduce((t, s) => t + (s.durationSeconds ?? 0), 0),
+        distance: sets.reduce((t, s) => t + (s.distance ?? 0), 0),
+      });
+    }
+    const truncated = bySession.size === limit && rows.length > history.reduce((t, h) => t + h.sets, 0);
 
     // Oldest first: every consumer is a chart, and charts read left to right.
     history.reverse();
@@ -131,7 +127,7 @@ export async function GET(
       personalRecords: exercisePR,
       history,
       // The scan is bounded, so say so rather than implying this is everything.
-      truncated: sessions.length === limit,
+      truncated,
     });
   } catch (error) {
     console.error('Failed to load exercise history:', error);

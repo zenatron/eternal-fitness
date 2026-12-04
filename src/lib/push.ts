@@ -2,9 +2,11 @@ import webpush from 'web-push';
 import { db } from '@/lib/db';
 import { pushSubscriptions } from '@/lib/db/schema';
 import { eq, inArray } from 'drizzle-orm';
+import { isApnsConfigured, sendApnsToUser } from '@/lib/apns';
 
 /**
- * Web Push delivery.
+ * Notification delivery: Web Push to browsers here, APNs to the iOS app in
+ * lib/apns.ts. Callers use sendPushToUser and reach both.
  *
  * Push is optional: if VAPID keys are not configured the whole feature degrades
  * to a no-op rather than throwing, so a deployment without keys still runs. Use
@@ -35,8 +37,9 @@ if (publicKey && privateKey) {
   }
 }
 
+/** Whether any channel can deliver: Web Push, APNs, or both. */
 export function isPushConfigured(): boolean {
-  return configured;
+  return configured || isApnsConfigured();
 }
 
 /** The VAPID public key to hand to `pushManager.subscribe()`, if configured. */
@@ -74,6 +77,12 @@ export async function sendPushToUser(
   userId: string,
   payload: PushPayload
 ): Promise<PushResult> {
+  // The iOS app's devices and the browsers, in parallel; one result.
+  const [web, ios] = await Promise.all([sendWebPushToUser(userId, payload), sendApnsToUser(userId, payload)]);
+  return { sent: web.sent + ios.sent, failed: web.failed + ios.failed, pruned: web.pruned + ios.pruned };
+}
+
+async function sendWebPushToUser(userId: string, payload: PushPayload): Promise<PushResult> {
   if (!configured) return { sent: 0, failed: 0, pruned: 0 };
 
   const subscriptions = await db

@@ -1,4 +1,5 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest } from 'next/server';
+import { errorResponse, successResponse } from '@/lib/api/response';
 import { getUserId } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { users } from '@/lib/db/schema';
@@ -34,38 +35,32 @@ const dashboardConfigSchema = z.object({
 export async function GET() {
   try {
     const userId = await getUserId();
-    if (!userId) return new NextResponse('Unauthorized', { status: 401 });
+    if (!userId) return errorResponse('Unauthorized', 401);
 
     const [user] = await db
       .select({ dashboardConfig: users.dashboardConfig })
       .from(users)
       .where(eq(users.id, userId));
 
-    if (!user) return new NextResponse('User not found', { status: 404 });
+    if (!user) return errorResponse('User not found', 404);
 
     const config = withDefaultTiles((user.dashboardConfig as DashboardConfig) || DEFAULT_DASHBOARD_CONFIG);
-    return NextResponse.json(config);
+    return successResponse(config);
   } catch (error) {
     console.error('Dashboard config GET error:', error);
-    return new NextResponse(
-      JSON.stringify({ error: error instanceof Error ? error.message : 'Internal Server Error' }),
-      { status: 500, headers: { 'Content-Type': 'application/json' } },
-    );
+    return errorResponse('Internal Server Error', 500);
   }
 }
 
 export async function PUT(request: NextRequest) {
   try {
     const userId = await getUserId();
-    if (!userId) return new NextResponse('Unauthorized', { status: 401 });
+    if (!userId) return errorResponse('Unauthorized', 401);
 
     const body = await request.json();
     const validationResult = dashboardConfigSchema.safeParse(body);
     if (!validationResult.success) {
-      return new NextResponse(
-        JSON.stringify({ error: { message: 'Invalid configuration format', details: validationResult.error.errors } }),
-        { status: 400, headers: { 'Content-Type': 'application/json' } },
-      );
+      return errorResponse('Invalid configuration format', 400, validationResult.error.errors);
     }
 
     const config: DashboardConfig = validationResult.data;
@@ -76,12 +71,9 @@ export async function PUT(request: NextRequest) {
       .where(eq(users.id, userId))
       .returning({ dashboardConfig: users.dashboardConfig });
 
-    return NextResponse.json(updatedUser.dashboardConfig);
+    return successResponse(updatedUser.dashboardConfig);
   } catch (error) {
     console.error('Dashboard config PUT error:', error);
-    return new NextResponse(
-      JSON.stringify({ error: error instanceof Error ? error.message : 'Internal Server Error' }),
-      { status: 500, headers: { 'Content-Type': 'application/json' } },
-    );
+    return errorResponse('Internal Server Error', 500);
   }
 }

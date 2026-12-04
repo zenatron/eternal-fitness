@@ -46,6 +46,7 @@ struct SignInView: View {
             .background(Theme.background)
         }
         .onAppear { model.needsSignIn = false }
+        .task(id: model.invitedServer) { await acceptInvite() }
     }
 
     private var serverStep: some View {
@@ -62,7 +63,7 @@ struct SignInView: View {
                 .onSubmit { Task { await connect() } }
                 .padding(14)
                 .background(Theme.card, in: .rect(cornerRadius: 14, style: .continuous))
-            Text("The address you open Eternal Fitness at in a browser.")
+            Text("The address you open Eternal Fitness at in a browser. If someone sent you an invite link or code, open it and this fills in.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             Button {
@@ -105,6 +106,15 @@ struct SignInView: View {
             }
             .font(.callout)
         }
+    }
+
+    /// From an invite link: fill in the address and check it, as if typed.
+    private func acceptInvite() async {
+        guard let invited = model.invitedServer else { return }
+        model.invitedServer = nil
+        if model.session.serverURL != nil { model.session.forgetServer() }
+        address = invited.absoluteString
+        await connect()
     }
 
     private func connect() async {

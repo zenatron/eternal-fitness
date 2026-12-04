@@ -18,7 +18,7 @@ export const useDashboardData = () => {
         throw new Error(errorData?.error?.message || 'Failed to fetch dashboard data');
       }
 
-      return response.json();
+      return (await response.json()).data;
     },
     staleTime: 5 * 60 * 1000, // 5 minutes
     // No `refetchOnWindowFocus: 'always'` here: it refetched the heaviest

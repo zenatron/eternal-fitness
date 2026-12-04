@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { errorResponse, successResponse } from '@/lib/api/response';
 import { getUserId } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { workoutSessions, workoutTemplates } from '@/lib/db/schema';
@@ -27,7 +27,7 @@ export async function GET(request: Request) {
   try {
     const userId = await getUserId();
     if (!userId) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return errorResponse('Unauthorized', 401);
     }
 
     const timeZone = await getUserTimeZone(userId);
@@ -270,7 +270,7 @@ export async function GET(request: Request) {
       isNew: curr > 0 && prev === 0,
     });
 
-    return NextResponse.json({
+    return successResponse({
       period: { label: period, start: startDate.toISOString(), end: now.toISOString(), groupBy },
       summary: {
         workouts: calcChange(current.workouts, previous.workouts),
@@ -285,6 +285,6 @@ export async function GET(request: Request) {
     });
   } catch (error) {
     console.error('Progress API error:', error);
-    return NextResponse.json({ error: 'Internal Server Error' }, { status: 500 });
+    return errorResponse('Internal Server Error', 500);
   }
 }

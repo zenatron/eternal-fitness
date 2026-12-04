@@ -1,11 +1,13 @@
 import { NextResponse } from 'next/server';
-import { auth } from '@/lib/auth';
+import { auth, getUserId } from '@/lib/auth';
 
 export async function GET() {
   try {
     // Get auth data
+    // The cookie session carries the picture and email claims; the app's
+    // device token carries only who it is.
     const session = await auth();
-    const userId = session?.user?.id ?? null;
+    const userId = session?.user?.id ?? (await getUserId());
 
     // Check if we have a userId (authenticated)
     if (!userId) {

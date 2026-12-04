@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <!-- The app's Heat ramp (Shared/Heat.swift), mirrored: cold steel at the
+         sleeves, white-hot where the bar was worked. -->
+    <linearGradient id="heat" x1="96" y1="0" x2="928" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5A5653"/>
+      <stop offset="0.22" stop-color="#732E1C"/>
+      <stop offset="0.31" stop-color="#C2410F"/>
+      <stop offset="0.39" stop-color="#F07A1A"/>
+      <stop offset="0.45" stop-color="#FFB347"/>
+      <stop offset="0.5" stop-color="#FFF0C8"/>
+      <stop offset="0.55" stop-color="#FFB347"/>
+      <stop offset="0.61" stop-color="#F07A1A"/>
+      <stop offset="0.69" stop-color="#C2410F"/>
+      <stop offset="0.78" stop-color="#732E1C"/>
+      <stop offset="1" stop-color="#5A5653"/>
+    </linearGradient>
+  </defs>
+  <rect x="96" y="462" width="832" height="100" rx="50" fill="url(#heat)"/>
+</svg>

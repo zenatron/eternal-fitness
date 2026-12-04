@@ -1,4 +1,4 @@
-import { auth } from "@/lib/auth";
+import { auth } from "@/lib/authConfig";
 import { NextResponse } from "next/server";
 import {
   allow,
@@ -26,14 +26,26 @@ export default auth((req) => {
   const pathname = req.nextUrl.pathname;
   const isPublicPage = ["/login"].some((p) => pathname.startsWith(p));
   const isApiRoute = pathname.startsWith("/api/");
+  // Auth.js and the sign-in check stay unversioned: they are the browser's.
   const isAuthApi = pathname.startsWith("/api/auth/");
 
   if (isAuthApi && !pathname.startsWith("/api/auth/check")) return NextResponse.next();
+  // The container's health probe: never rate limited, never authenticated, so
+  // traffic elsewhere cannot make the server look dead. See api/health/route.ts.
+  if (pathname === "/api/health" || pathname === "/api/v1/health") return NextResponse.next();
 
   if (isApiRoute) {
     pruneBuckets(buckets);
     const now = Date.now();
-    const identity = req.auth?.user?.id ?? req.headers.get("x-forwarded-for") ?? "anonymous";
+    // The iOS app sends a device token instead of a cookie. The middleware runs
+    // on the edge and cannot look it up, so a token-shaped header passes the
+    // gate below and each route verifies it through getUserId().
+    const bearer = req.headers.get("authorization")?.match(/^Bearer\s+(eft_[A-Za-z0-9_-]{43})$/i)?.[1];
+    const identity =
+      req.auth?.user?.id ??
+      (bearer ? `device:${bearer.slice(-16)}` : null) ??
+      req.headers.get("x-forwarded-for") ??
+      "anonymous";
     const isPushTest = pathname.startsWith("/api/push/test");
     const isAuthCheck = pathname.startsWith("/api/auth/check");
     const rule = isPushTest
@@ -61,7 +73,7 @@ export default auth((req) => {
      * route that forgets used to be silently public — this closes that class of
      * bug. /api/auth/* (handled above) and the check endpoint must stay open.
      */
-    if (!req.auth && pathname !== "/api/auth/check") {
+    if (!req.auth && !bearer && pathname !== "/api/auth/check") {
       return NextResponse.json(
         { error: { message: "Unauthorized" } },
         { status: 401 }

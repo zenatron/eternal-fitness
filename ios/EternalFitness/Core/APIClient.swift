@@ -22,18 +22,27 @@ enum APIError: LocalizedError, Equatable {
     var isConnectivity: Bool { self == .offline || self == .timedOut }
 }
 
-/// Talks to the Eternal Fitness server with the session cookie from `Session`.
+/// Talks to the Eternal Fitness server with the credential from `Session`.
 ///
-/// Routes are not consistent about their envelope: most wrap the payload in
-/// `{ data }`, a few (dashboard, progress, leaderboard) return it bare. The
-/// decoder tries the envelope first and falls back to the bare shape, so call
-/// sites only name the payload type.
+/// Calls go to `/api/v1`, where every route answers `{ data }` or
+/// `{ error: { message } }`. A server from before v1 answers 404 there; the
+/// client then drops to `/api` for the rest of the launch. The decoder still
+/// accepts a bare payload, which older servers sent for a few routes.
 @Observable
 final class APIClient {
     let session: Session
     private let urlSession: URLSession
     /// Called when the server rejects the credential, so the UI can return to sign-in.
     var onUnauthorized: (() -> Void)?
+    /// False once the server has shown it has no /api/v1.
+    private var versioned = true
+
+    /// "api/dashboard" → "api/v1/dashboard". Call sites and the response cache
+    /// keep the unversioned path.
+    private func wirePath(_ path: String) -> String {
+        guard versioned, path.hasPrefix("api/"), !path.hasPrefix("api/v1/") else { return path }
+        return "api/v1/" + path.dropFirst(4)
+    }
 
     init(session: Session) {
         self.session = session
@@ -100,14 +109,19 @@ final class APIClient {
 
     private func perform(method: String, path: String, query: [String: String], body: Data?, headers: [String: String]) async throws -> Data {
         guard let base = session.serverURL else { throw APIError.notConfigured }
-        var components = URLComponents(url: base.appending(path: path), resolvingAgainstBaseURL: false)!
+        let wire = wirePath(path)
+        var components = URLComponents(url: base.appending(path: wire), resolvingAgainstBaseURL: false)!
         if !query.isEmpty {
             components.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
         }
         var request = URLRequest(url: components.url!)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if !session.cookies.isEmpty { request.setValue(session.cookieHeader, forHTTPHeaderField: "Cookie") }
+        if let token = session.token {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        } else if !session.cookies.isEmpty {
+            request.setValue(session.cookieHeader, forHTTPHeaderField: "Cookie")
+        }
         if let body {
             request.httpBody = body
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -132,6 +146,11 @@ final class APIClient {
         case 401:
             onUnauthorized?()
             throw APIError.unauthorized
+        case 404 where wire != path && (try? JSONDecoder().decode(ErrorEnvelope.self, from: data))?.error == nil:
+            // Next's own not-found page, not a route's JSON 404: this server
+            // predates /api/v1. Use /api from now on and try once more.
+            versioned = false
+            return try await perform(method: method, path: path, query: query, body: body, headers: headers)
         default:
             let message = (try? JSONDecoder().decode(ErrorEnvelope.self, from: data))?.error?.message
             throw APIError.server(status: http.statusCode, message: message ?? "The server answered \(http.statusCode).")

@@ -93,6 +93,20 @@ export function exerciseDisplayName(key: string | undefined | null): string {
   return resolveExercise(key)?.name ?? key;
 }
 
+/**
+ * A stable, URL-safe id for an exercise name: "Dumbbell Bench Press" →
+ * "dumbbell-bench-press". Sent alongside every library and custom exercise so
+ * clients have an id that a rename of the display name won't change.
+ */
+export function exerciseSlug(name: string): string {
+  return name
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
 /** The canonical library key for a possibly non-canonical one. */
 export function canonicalExerciseKey(key: string): string {
   const resolved = resolveExercise(key);

@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 struct ProfileView: View {
     @Environment(AppModel.self) private var model
@@ -10,6 +11,9 @@ struct ProfileView: View {
     @State private var confirmSignOut = false
     @State private var exportURL: URL?
     @State private var exporting = false
+    @State private var notificationStatus: UNAuthorizationStatus?
+    @State private var testNote: String?
+    @State private var testing = false
 
     var body: some View {
         NavigationStack {
@@ -95,6 +99,7 @@ struct ProfileView: View {
                 }
 
                 if health.isAvailable { healthSection }
+                if model.session.token != nil { notificationsSection }
 
                 Section("Your data") {
                     Button {
@@ -110,6 +115,12 @@ struct ProfileView: View {
 
                 Section {
                     LabeledContent("Server", value: model.session.serverURL?.host() ?? "—")
+                    if model.session.token != nil {
+                        NavigationLink("Devices") { DevicesView() }
+                    }
+                    if let server = model.session.serverURL {
+                        NavigationLink("Invite someone") { InviteView(server: server) }
+                    }
                     Button("Sign out", role: .destructive) { confirmSignOut = true }
                 } footer: {
                     Text("Eternal for iOS \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))")
@@ -124,7 +135,9 @@ struct ProfileView: View {
             .confirmationDialog("Sign out?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                 Button("Sign out", role: .destructive) { dismiss(); model.signOut() }
             } message: {
-                Text(model.workout.active != nil ? "Your workout in progress stays on the server; sign back in to finish it." : "Your data stays on your server.")
+                Text(model.workout.hasUnsentWorkouts
+                     ? "\(Format.count(model.workout.pendingCompletions.count, "finished workout")) hasn't reached your server yet. Signing out deletes it from this phone."
+                     : model.workout.active != nil ? "Your workout in progress stays on the server; sign back in to finish it." : "Your data stays on your server.")
             }
             .task {
                 async let p: Void = model.loadProfile()
@@ -132,6 +145,47 @@ struct ProfileView: View {
                 async let h: Void = health.refresh()
                 _ = await (p, a, h)
             }
+        }
+    }
+
+    private var notificationsSection: some View {
+        Section {
+            switch notificationStatus {
+            case .notDetermined?:
+                Button("Turn on notifications") {
+                    Task {
+                        _ = await PushRegistration.requestAndRegister()
+                        await refreshNotificationStatus()
+                    }
+                }
+            case .denied?:
+                Button("Allow in Settings") {
+                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
+                }
+            default:
+                Button(testing ? "Sending…" : "Send a test notification") { Task { await sendTest() } }
+                    .disabled(testing)
+            }
+        } header: {
+            Text("Notifications")
+        } footer: {
+            Text(testNote ?? "Rest timers, and a warning a few hours before your forge goes out.")
+        }
+        .task { await refreshNotificationStatus() }
+    }
+
+    private func refreshNotificationStatus() async {
+        notificationStatus = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }
+
+    private func sendTest() async {
+        testing = true
+        defer { testing = false }
+        do {
+            try await model.api.sendIgnoringResult("POST", "api/push/test")
+            testNote = "Sent. It should arrive in a few seconds."
+        } catch {
+            testNote = error.localizedDescription
         }
     }
 

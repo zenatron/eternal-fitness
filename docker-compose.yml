@@ -43,6 +43,12 @@ services:
       - VAPID_PUBLIC_KEY=${VAPID_PUBLIC_KEY:-}
       - VAPID_PRIVATE_KEY=${VAPID_PRIVATE_KEY:-}
       - VAPID_SUBJECT=${VAPID_SUBJECT:-}
+      # APNs for the iOS app; optional in the same way. See .env.example.
+      - APNS_KEY=${APNS_KEY:-}
+      - APNS_KEY_ID=${APNS_KEY_ID:-}
+      - APNS_TEAM_ID=${APNS_TEAM_ID:-}
+      - APNS_TOPIC=${APNS_TOPIC:-com.eternalfitness.app}
+      - FORGE_NUDGES=${FORGE_NUDGES:-on}
     depends_on:
       db:
         condition: service_healthy

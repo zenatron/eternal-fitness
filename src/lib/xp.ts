@@ -2,6 +2,7 @@ import { db } from '@/lib/db';
 import { eq, sql } from 'drizzle-orm';
 import { users, workoutSessions } from '@/lib/db/schema';
 import type { PRUpdate } from '@/types/personalRecords';
+import type { DbClient } from '@/lib/achievements';
 
 /** Flat award for finishing a workout at all. */
 export const XP_PER_WORKOUT = 100;
@@ -64,16 +65,17 @@ export async function awardWorkoutXP(
   userId: string,
   sessionId: string,
   options: { newPRs: Pick<PRUpdate, 'exerciseName' | 'baseline'>[]; completedSets?: number },
+  client: DbClient = db,
 ): Promise<number> {
   const xp = calculateWorkoutXP({ records: recordsEarningXP(options.newPRs), completedSets: options.completedSets });
 
   if (xp > 0) {
-    await db
+    await client
       .update(users)
       .set({ points: sql`${users.points} + ${xp}` })
       .where(sql`${users.id} = ${userId}`);
   }
-  await db.update(workoutSessions).set({ xpAwarded: xp }).where(eq(workoutSessions.id, sessionId));
+  await client.update(workoutSessions).set({ xpAwarded: xp }).where(eq(workoutSessions.id, sessionId));
 
   return xp;
 }

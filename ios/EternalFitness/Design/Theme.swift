@@ -49,27 +49,70 @@ enum AccentTheme: String, CaseIterable, Identifiable {
         }
     }
 
-    /// accent-500 on the web.
-    var hex: UInt32 {
+    /// The accent in dark appearance: accent-500 on the web, or -400 for the
+    /// two accents whose -500 falls under 4.5:1 on the dark card.
+    var darkHex: UInt32 {
         switch self {
         case .forge: 0xED7B16
         case .arctic: 0x06B6D4
         case .verdant: 0x10B981
-        case .amethyst: 0x8B5CF6
-        case .steel: 0x64748B
+        case .amethyst: 0xA78BFA
+        case .steel: 0x94A3B8
         }
     }
 
-    var color: Color { Color(uiColor: UIColor(hex: hex)) }
-
-    /// Label colour on a filled accent button. White on amber is 2.8:1, so
-    /// the bright accents carry near-black type (7.0:1 on Forge) — the look of
-    /// a stamp on hot steel; the two darker accents keep white.
-    var onAccent: Color {
+    /// The accent in light appearance: accent-700 (-600 for Steel). The -500
+    /// shades read as text at 2.4–2.8:1 on white; these clear 4.5:1 on both the
+    /// white card and the paper background.
+    var lightHex: UInt32 {
         switch self {
-        case .amethyst, .steel: .white
-        default: Color(uiColor: UIColor(hex: 0x0C0B0A))
+        case .forge: 0xB8470D
+        case .arctic: 0x0E7490
+        case .verdant: 0x047857
+        case .amethyst: 0x6D28D9
+        case .steel: 0x475569
         }
+    }
+
+    /// Increase Contrast: one step further from the surface in each appearance.
+    private var lightHighContrastHex: UInt32 {
+        switch self {
+        case .forge: 0x933814
+        case .arctic: 0x155E75
+        case .verdant: 0x065F46
+        case .amethyst: 0x5B21B6
+        case .steel: 0x334155
+        }
+    }
+
+    private var darkHighContrastHex: UInt32 {
+        switch self {
+        case .forge: 0xF5B76A
+        case .arctic: 0x67E8F9
+        case .verdant: 0x6EE7B7
+        case .amethyst: 0xC4B5FD
+        case .steel: 0xCBD5E1
+        }
+    }
+
+    /// The accent as text, symbols, tint and fills. Every variant clears
+    /// 4.5:1 against the surfaces it sits on (see Theme), and against its own
+    /// `onAccent` label when it fills a button.
+    var color: Color {
+        let light = UIColor(hex: lightHex), dark = UIColor(hex: darkHex)
+        let lightHigh = UIColor(hex: lightHighContrastHex), darkHigh = UIColor(hex: darkHighContrastHex)
+        return Color(uiColor: UIColor { @Sendable traits in
+            let high = traits.accessibilityContrast == .high
+            if traits.userInterfaceStyle == .dark { return high ? darkHigh : dark }
+            return high ? lightHigh : light
+        })
+    }
+
+    /// Label colour on a filled accent button: white on the deep light-mode
+    /// shades (5.3:1 or better), near-black on the bright dark-mode ones
+    /// (7.0:1 or better) — the look of a stamp on hot steel.
+    var onAccent: Color {
+        Theme.adaptive(light: 0xFFFFFF, dark: 0x0C0B0A)
     }
 }
 
@@ -88,29 +131,7 @@ extension UIColor {
     }
 }
 
-/// Fatigue drawn as metal cooling. The recovery model is literally
-/// exponential decay with a half-life, which is how a worked billet sheds its
-/// heat, so the ramp follows the colours hot steel actually passes through:
-/// cold grey, dull red, orange, then a yellow-white at its hottest.
-enum Heat {
-    private static let stops: [(Double, (Double, Double, Double))] = [
-        (0.00, (0.38, 0.37, 0.36)),
-        (0.25, (0.45, 0.18, 0.11)),
-        (0.55, (0.84, 0.30, 0.07)),
-        (0.80, (0.96, 0.53, 0.12)),
-        (1.00, (1.00, 0.82, 0.45)),
-    ]
-
-    static func color(_ heat: Double) -> Color {
-        let h = min(1, max(0, heat))
-        guard let upper = stops.firstIndex(where: { $0.0 >= h }), upper > 0 else {
-            let c = stops[0].1; return Color(red: c.0, green: c.1, blue: c.2)
-        }
-        let (t0, c0) = stops[upper - 1], (t1, c1) = stops[upper]
-        let f = (h - t0) / (t1 - t0)
-        return Color(red: c0.0 + (c1.0 - c0.0) * f, green: c0.1 + (c1.1 - c0.1) * f, blue: c0.2 + (c1.2 - c0.2) * f)
-    }
-}
+// `Heat`, the hot-metal ramp, lives in Shared/Heat.swift: the widgets use it too.
 
 // MARK: - Shared view pieces
 

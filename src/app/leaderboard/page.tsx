@@ -51,8 +51,8 @@ export default function LeaderboardPage() {
     queryFn: async () => {
       const response = await fetch('/api/leaderboard', { credentials: 'same-origin' });
       if (!response.ok) throw new Error('Failed to load leaderboard');
-      const data = await response.json();
-      return data.leaderboard ?? [];
+      const { data } = await response.json();
+      return data?.leaderboard ?? [];
     },
     staleTime: 1000 * 60 * 2,
   });

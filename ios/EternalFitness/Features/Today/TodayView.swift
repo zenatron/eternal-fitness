@@ -60,8 +60,10 @@ struct TodayView: View {
     private func load() async {
         if dashboard == nil { dashboard = model.api.cached("api/dashboard") }
         do {
-            dashboard = try await model.api.get("api/dashboard")
+            let fresh: Dashboard = try await model.api.get("api/dashboard")
+            dashboard = fresh
             error = nil
+            model.publishWidgetSnapshot(fresh)
         } catch {
             if dashboard == nil { self.error = error }
         }
@@ -264,7 +266,7 @@ struct TodayView: View {
         Card {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .firstTextBaseline) {
-                    StreakFigure(streak: d.streak)
+                    StreakFigure(streak: d.streak, heat: d.forgeHeat ?? (d.streak > 0 ? 0.5 : 0), coolsAt: d.forgeCoolsAt)
                     Figure(value: "\(d.progress.workoutsCompleted)", label: "this month")
                     Figure(value: "\(d.progress.personalRecords)", label: "records")
                 }
@@ -435,11 +437,16 @@ struct ActivityStrip: View {
     }
 }
 
-/// The streak number with a live flame beside it: it breathes while the streak
-/// is alive and goes out (outline, grey) at zero.
+/// Days the forge has stayed lit, with a flame the colour of its heat: dull
+/// red as it cools, yellow-white just after a session. Rest days don't put it
+/// out; about four days without training does, and the line beneath says when.
 private struct StreakFigure: View {
     let streak: Int
+    let heat: Double
+    let coolsAt: Date?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var lit: Bool { streak > 0 && coolsAt != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -447,16 +454,28 @@ private struct StreakFigure: View {
                 Text("\(streak)")
                     .font(.figure(.title)).monospacedDigit()
                     .contentTransition(.numericText(value: Double(streak)))
-                Image(systemName: streak > 0 ? "flame.fill" : "flame")
+                Image(systemName: lit ? "flame.fill" : "flame")
                     .font(.title3)
-                    .foregroundStyle(streak > 0 ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
-                    .symbolEffect(.breathe, isActive: streak > 0 && !reduceMotion)
+                    .foregroundStyle(lit ? AnyShapeStyle(Heat.color(max(heat, 0.35))) : AnyShapeStyle(.tertiary))
+                    .symbolEffect(.breathe, isActive: lit && !reduceMotion)
             }
-            Text("day streak").font(.caption).foregroundStyle(.secondary)
+            Text(caption).font(.caption).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(streak) day streak")
+        .accessibilityLabel(lit ? "Forge lit \(streak) days. \(caption)." : "Forge out")
+    }
+
+    /// "days lit" while the next session is days away; once the forge is
+    /// within a day and a half of going out, when it will.
+    private var caption: String {
+        guard lit, let coolsAt else { return streak == 0 ? "forge out" : "days lit" }
+        let hours = coolsAt.timeIntervalSinceNow / 3600
+        if hours <= 0 { return "forge out" }
+        if hours < 36 {
+            return hours < 1 ? "cools within the hour" : "cools in \(Int(hours.rounded())) h"
+        }
+        return "days lit"
     }
 }
 
