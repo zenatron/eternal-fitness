@@ -137,8 +137,11 @@ nonisolated struct BodyPart {
 nonisolated enum BodyAtlas {
     // MARK: Shared curves
 
-    static let head = Spline.centred([(100, 4), (91.5, 5.5), (85, 15), (84.5, 25), (87.5, 34.5), (93, 41.5), (100, 47)])
-    static let neckSide = Spline([(93, 41.5), (92.3, 50), (91.8, 57.5)])
+    // About 8.2 heads tall and three head-widths across the shoulders: a
+    // touch heroic, as athletic figures are drawn. At 9 heads it read small
+    // against the shoulders.
+    static let head = Spline.centred([(100, 0.5), (90.5, 2.2), (83.2, 12.8), (82.6, 24), (86, 34.7), (92.2, 42.5), (100, 48.7)])
+    static let neckSide = Spline([(92.2, 42.5), (92.3, 50), (91.8, 57.5)])
 
     /// Front clavicle line: centre (0), neck root (1), (2), shoulder front (3).
     static let chestTop = Spline.centred([(100, 68.5), (88.5, 66.8), (78.5, 68.8), (69, 73.5)], end: false)
