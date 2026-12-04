@@ -306,8 +306,13 @@ struct RanksView: View {
                         }
                         Spacer()
                         if !reached {
-                            Text("\((Levels.xp(forLevel: tier.minLevel) - points).formatted()) XP")
-                                .font(.caption.weight(.medium)).foregroundStyle(.secondary).monospacedDigit()
+                            VStack(alignment: .trailing, spacing: 0) {
+                                Text("\((Levels.xp(forLevel: tier.minLevel) - points).formatted()) XP")
+                                    .font(.caption.weight(.medium)).monospacedDigit()
+                                Text("to go").font(.caption2)
+                            }
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
                         }
                     }
                     .padding(.vertical, 4)
