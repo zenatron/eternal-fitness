@@ -14,6 +14,8 @@ export interface ActivityEntry {
   completedAt: string | null;
   /** Pre-formatted because the unit depends on the user's profile, not the clock. Null when no weight was moved. */
   volumeLabel: string | null;
+  /** The same volume as a number, in the user's unit. Null when no weight was moved. */
+  volume: number | null;
 }
 // Progress data
 export interface ProgressData {

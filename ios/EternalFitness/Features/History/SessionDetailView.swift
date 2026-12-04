@@ -1,0 +1,345 @@
+import SwiftUI
+
+struct SessionDetailView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let sessionId: String
+
+    @State private var detail: SessionDetail?
+    @State private var error: Error?
+    @State private var editing = false
+    @State private var confirmDelete = false
+
+    var body: some View {
+        Group {
+            if let detail { content(detail) }
+            else if let error { LoadFailed(error: error, retry: load) }
+            else { ProgressView() }
+        }
+        .background(Theme.background)
+        .navigationTitle(detail?.title ?? "Workout")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(for: ExerciseRoute.self) { ExerciseDetailView(exerciseKey: $0.key) }
+        .task { await load() }
+        .toolbar {
+            if detail != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button { editing = true } label: { Label("Edit", systemImage: "pencil") }
+                        if let d = detail {
+                            ShareLink(item: shareText(d)) { Label("Share", systemImage: "square.and.arrow.up") }
+                        }
+                        Divider()
+                        Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
+                    } label: { Image(systemName: "ellipsis") }
+                    .accessibilityLabel("More")
+                }
+            }
+        }
+        .sheet(isPresented: $editing) {
+            if let detail { EditSessionView(detail: detail) { await load() } }
+        }
+        .confirmationDialog("Delete this workout?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete workout", role: .destructive) { Task { await delete() } }
+        } message: {
+            Text("Totals, streaks and records are recalculated without it. This can't be undone.")
+        }
+    }
+
+    private func content(_ d: SessionDetail) -> some View {
+        List {
+            // A header, not a row: rows are clipped to the card's rounded corner,
+            // which shaved the first letter of the date off a clear row.
+            Section {
+            } header: {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(d.completedAt?.formatted(.dateTime.weekday(.wide).month(.wide).day().hour().minute()) ?? "")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    HStack {
+                        Figure(value: d.duration.map { Format.clock(seconds: Int($0)) } ?? "—", label: "time")
+                        Figure(value: "\(d.totalSets)", label: d.totalSets == 1 ? "set" : "sets")
+                        Figure(value: Format.volumeFigure(d.totalVolume), label: Format.unit(model.useMetric))
+                    }
+                    if let notes = d.notes, !notes.isEmpty, !notes.hasPrefix("seed:") {
+                        Text(notes).font(.body).foregroundStyle(Color(.label))
+                    }
+                }
+                .textCase(nil)
+                .foregroundStyle(Color(.label))
+                .padding(.bottom, 4)
+            }
+            ForEach(d.orderedExercises, id: \.id) { item in
+                let cardio = model.exercise(item.performance.exerciseKey)?.isCardio ?? false
+                Section {
+                    ForEach(Array(item.performance.sets.enumerated()), id: \.offset) { i, set in
+                        HStack {
+                            Text("\(i + 1)").foregroundStyle(.secondary).frame(width: 24, alignment: .leading)
+                            Text(cardio ? cardioText(set) : Format.set(weight: set.actualWeight, reps: set.actualReps, metric: model.useMetric))
+                                .monospacedDigit()
+                                .strikethrough(!set.isDone)
+                                .foregroundStyle(set.isDone ? .primary : .secondary)
+                            Spacer()
+                            if !cardio, set.isDone, let w = set.actualWeight, let r = set.actualReps, let e = OneRepMax.estimate(weight: w, reps: r), r > 1 {
+                                Text("e1RM \(Format.number(e, maxFraction: 0))").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                            }
+                        }
+                    }
+                } header: {
+                    NavigationLink(value: ExerciseRoute(key: item.performance.exerciseKey)) {
+                        HStack {
+                            Text(item.name).font(.headline).foregroundStyle(.primary).textCase(nil)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption)
+                        }
+                    }
+                } footer: {
+                    if let n = item.performance.exerciseNotes { Text(n) }
+                }
+                .listRowBackground(Theme.card)
+            }
+        }
+        .scrollContentBackground(.hidden)
+    }
+
+    private func cardioText(_ set: PerformedSet) -> String {
+        [set.actualDuration.map { Format.duration(seconds: $0) }, set.actualDistance.flatMap { $0 > 0 ? Format.distance(meters: $0, metric: model.useMetric) : nil }]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private func shareText(_ d: SessionDetail) -> String {
+        var lines = ["\(d.title) — \(d.completedAt?.formatted(date: .abbreviated, time: .omitted) ?? "")"]
+        for item in d.orderedExercises {
+            let sets = item.performance.sets.filter(\.isDone).map { Format.set(weight: $0.actualWeight, reps: $0.actualReps, metric: model.useMetric) }
+            if !sets.isEmpty { lines.append("\(item.name): \(sets.joined(separator: ", "))") }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private func load() async {
+        do {
+            detail = try await model.api.get("api/session/\(sessionId)")
+            error = nil
+        } catch { self.error = error }
+    }
+
+    private func delete() async {
+        try? await model.api.sendIgnoringResult("DELETE", "api/session/\(sessionId)")
+        model.historyRevision += 1
+        await model.loadRecovery()
+        dismiss()
+    }
+}
+
+/// Edit a logged workout: when, how long, notes, and each set.
+struct EditSessionView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let detail: SessionDetail
+    let onSaved: () async -> Void
+
+    @State private var date = Date.now
+    @State private var minutes = 60
+    /// The minutes as loaded: unless the stepper moves, the exact seconds go back untouched.
+    @State private var loadedMinutes = 60
+    @State private var notes = ""
+    @State private var performance: [String: ExercisePerformance] = [:]
+    @State private var saving = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    DatePicker("Finished", selection: $date, in: ...Date.now)
+                    Stepper(value: $minutes, in: 1...600, step: 5) { LabeledContent("Duration", value: "\(minutes) min") }
+                    TextField("Notes", text: $notes, axis: .vertical).lineLimit(1...5)
+                }
+                PerformanceEditor(exercises: detail.orderedExercises.map { ($0.id, $0.name) }, performance: $performance)
+                if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Theme.background)
+            .navigationTitle("Edit workout")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(saving ? "Saving…" : "Save") { Task { await save() } }.disabled(saving)
+                }
+            }
+        }
+        .onAppear {
+            date = detail.completedAt ?? .now
+            minutes = max(1, Int(((detail.duration ?? 3600) / 60).rounded()))
+            loadedMinutes = minutes
+            notes = detail.notes ?? ""
+            performance = detail.performanceData?.performance ?? [:]
+        }
+    }
+
+    private func save() async {
+        saving = true
+        defer { saving = false }
+        struct Payload: Encodable { let duration: Int; let notes: String; let completedAt: Date; let performance: [String: ExercisePerformance] }
+        do {
+            try await model.api.sendIgnoringResult("PUT", "api/session/\(detail.id)",
+                body: Payload(duration: minutes == loadedMinutes ? Int(detail.duration ?? Double(minutes * 60)) : minutes * 60,
+                              notes: notes, completedAt: date, performance: performance))
+            model.historyRevision += 1
+            await onSaved()
+            await model.loadRecovery()
+            dismiss()
+        } catch { self.error = error.localizedDescription }
+    }
+}
+
+/// Compact per-set editing, shared by Edit and Log.
+struct PerformanceEditor: View {
+    @Environment(AppModel.self) private var model
+    let exercises: [(id: String, name: String)]
+    @Binding var performance: [String: ExercisePerformance]
+
+    var body: some View {
+        ForEach(exercises, id: \.id) { ex in
+            if let perf = performance[ex.id] {
+                let cardio = model.exercise(perf.exerciseKey)?.isCardio ?? false
+                Section {
+                    ForEach(perf.sets.indices, id: \.self) { i in
+                        CompactSetEditor(set: binding(ex.id, i), index: i, cardio: cardio, metric: model.useMetric)
+                            // The fields are boxes already; a hairline under half of each row only adds noise.
+                            .listRowSeparator(.hidden)
+                    }
+                } header: {
+                    // The fields carry no unit, so the header does.
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(ex.name)
+                        Spacer()
+                        Text(cardio ? "minutes" : "\(Format.unit(model.useMetric)) × reps").font(.caption)
+                    }
+                }
+            }
+        }
+    }
+
+    private func binding(_ id: String, _ i: Int) -> Binding<PerformedSet> {
+        Binding {
+            performance[id]!.sets[i]
+        } set: {
+            performance[id]!.sets[i] = $0
+        }
+    }
+}
+
+struct CompactSetEditor: View {
+    @Binding var set: PerformedSet
+    let index: Int
+    let cardio: Bool
+    let metric: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button { set.completed.toggle(); set.skipped = false } label: {
+                Image(systemName: set.completed ? "checkmark.circle.fill" : "circle").font(.title2)
+                    .foregroundStyle(set.completed ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(set.completed ? "Set \(index + 1) done" : "Set \(index + 1) not done")
+            if cardio {
+                numberField("Minutes", value: Binding(get: { (set.actualDuration ?? 0) / 60 }, set: { set.actualDuration = $0 * 60 }))
+                Text("min").foregroundStyle(.secondary)
+            } else {
+                numberField(Format.unit(metric), value: Binding(get: { set.actualWeight ?? 0 }, set: { set.actualWeight = $0 }))
+                Text("×").foregroundStyle(.secondary)
+                numberField("Reps", value: Binding(get: { Double(set.actualReps ?? 0) }, set: { set.actualReps = Int($0) }))
+            }
+        }
+        .monospacedDigit()
+    }
+
+    private func numberField(_ label: String, value: Binding<Double>) -> some View {
+        TextField(label, value: value, format: .number.precision(.fractionLength(0...2)))
+            .keyboardType(.decimalPad)
+            .multilineTextAlignment(.center)
+            .padding(.vertical, 8)
+            .background(Theme.cardRaised, in: .rect(cornerRadius: 10, style: .continuous))
+            .accessibilityLabel("\(label), set \(index + 1)")
+    }
+}
+
+/// Log a workout after the fact, from one of your templates.
+struct LogWorkoutView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var templateId: String?
+    @State private var date = Date.now.addingTimeInterval(-3600)
+    @State private var minutes = 60
+    @State private var notes = ""
+    @State private var performance: [String: ExercisePerformance] = [:]
+    @State private var saving = false
+    @State private var error: String?
+
+    private var template: WorkoutTemplate? { model.templates.first { $0.id == templateId } }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("Workout", selection: $templateId) {
+                        Text("Choose…").tag(String?.none)
+                        ForEach(model.templates) { Text($0.name).tag(String?.some($0.id)) }
+                    }
+                    DatePicker("Finished", selection: $date, in: ...Date.now)
+                    Stepper(value: $minutes, in: 1...600, step: 5) { LabeledContent("Duration", value: "\(minutes) min") }
+                    TextField("Notes", text: $notes, axis: .vertical).lineLimit(1...5)
+                } footer: {
+                    if template != nil { Text("Sets start at the workout's targets and ticked off. Change what was different.") }
+                }
+                if let template {
+                    PerformanceEditor(exercises: template.exercises.map { ($0.id, $0.name) }, performance: $performance)
+                }
+                if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Theme.background)
+            .navigationTitle("Log a workout")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(saving ? "Saving…" : "Save") { Task { await save() } }.disabled(template == nil || saving)
+                }
+            }
+            .onChange(of: templateId) { _, _ in
+                guard let template else { performance = [:]; return }
+                minutes = max(10, Int(template.estimatedDuration))
+                performance = Dictionary(uniqueKeysWithValues: template.exercises.map { ex in
+                    var p = WorkoutController.seed(ex)
+                    for i in p.sets.indices { p.sets[i].completed = true }
+                    return (ex.id, p)
+                })
+            }
+        }
+    }
+
+    private func save() async {
+        guard let template else { return }
+        saving = true
+        defer { saving = false }
+        struct Payload: Encodable {
+            let templateId: String; let completedAt: Date; let duration: Int; let notes: String?
+            let performance: [String: ExercisePerformance]
+        }
+        var perf = performance
+        for ex in template.exercises { if let p = perf[ex.id] { perf[ex.id]?.totalVolume = Volume.sets(p.sets, perSide: ex.perSide) } }
+        do {
+            try await model.api.sendIgnoringResult("POST", "api/session/log",
+                body: Payload(templateId: template.id, completedAt: date, duration: minutes * 60, notes: notes.isEmpty ? nil : notes, performance: perf),
+                headers: ["Idempotency-Key": "log:\(template.id):\(Int(date.timeIntervalSince1970))"])
+            model.historyRevision += 1
+            await model.loadRecovery()
+            dismiss()
+        } catch { self.error = error.localizedDescription }
+    }
+}

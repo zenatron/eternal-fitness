@@ -1,0 +1,201 @@
+import ActivityKit
+import SwiftUI
+import WidgetKit
+
+@main
+struct EternalWidgets: WidgetBundle {
+    var body: some Widget {
+        WorkoutLiveActivity()
+    }
+}
+
+/// Forge amber; the extension can't read the person's accent choice.
+private let ember = Color(red: 0.93, green: 0.48, blue: 0.09)
+
+struct WorkoutLiveActivity: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: WorkoutActivityAttributes.self) { context in
+            LockScreenView(name: context.attributes.workoutName, state: context.state)
+                .activityBackgroundTint(nil)
+                .widgetURL(URL(string: "eternalfitness://workout"))
+        } dynamicIsland: { context in
+            let state = context.state
+            return DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    Label(context.attributes.workoutName, systemImage: "flame.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .padding(.leading, 4)
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    Text("\(state.completedSets) of \(state.totalSets)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .padding(.trailing, 4)
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        NowBlock(state: state, timerSize: .largeTitle)
+                        SetTicks(done: state.completedSets, total: state.totalSets)
+                        ActionRow(state: state)
+                    }
+                    .padding(.horizontal, 4)
+                }
+            } compactLeading: {
+                Image(systemName: state.restEndsAt != nil ? "timer" : "flame.fill").foregroundStyle(ember)
+            } compactTrailing: {
+                TimerText(state: state)
+                    .font(.system(.body, weight: .bold).width(.compressed))
+                    .frame(maxWidth: 52)
+            } minimal: {
+                Image(systemName: state.restEndsAt != nil ? "timer" : "flame.fill").foregroundStyle(ember)
+            }
+            .widgetURL(URL(string: "eternalfitness://workout"))
+            .keylineTint(ember)
+        }
+    }
+}
+
+/// Rest countdown when one runs, otherwise the workout's elapsed time.
+private struct TimerText: View {
+    let state: WorkoutActivityAttributes.ContentState
+
+    var body: some View {
+        Group {
+            if let end = state.restEndsAt, end > .now {
+                Text(timerInterval: Date.now...end, countsDown: true)
+            } else if let origin = state.elapsedOrigin {
+                Text(timerInterval: origin...Date.distantFuture, countsDown: false)
+            } else {
+                Text(Duration.seconds(state.pausedElapsed).formatted(.time(pattern: .minuteSecond)))
+            }
+        }
+        .monospacedDigit()
+        .multilineTextAlignment(.trailing)
+    }
+}
+
+private struct LockScreenView: View {
+    let name: String
+    let state: WorkoutActivityAttributes.ContentState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label(name, systemImage: "flame.fill")
+                    .labelStyle(.titleAndIcon)
+                    .lineLimit(1)
+                Spacer()
+                Text("\(state.completedSets) of \(state.totalSets) sets").monospacedDigit()
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+
+            NowBlock(state: state, timerSize: .largeTitle)
+            SetTicks(done: state.completedSets, total: state.totalSets)
+            ActionRow(state: state)
+        }
+        .padding(16)
+    }
+}
+
+/// What to do now on the left, the clock on the right. The exercise is the
+/// headline; its numbers sit under it in the figure face, as on the set row.
+private struct NowBlock: View {
+    let state: WorkoutActivityAttributes.ContentState
+    let timerSize: Font.TextStyle
+
+    private var resting: Bool { state.restEndsAt.map { $0 > .now } ?? false }
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(resting ? "Resting · up next" : state.currentExercise == nil ? "All sets done" : "Up next")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(ember)
+                Text(state.currentExercise ?? "Finish when ready")
+                    .font(.title3.weight(.bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                if let next = state.nextSet {
+                    Text(next)
+                        .font(.system(.title3, weight: .heavy).width(.compressed))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            VStack(alignment: .trailing, spacing: 0) {
+                TimerText(state: state)
+                    .font(.system(timerSize, weight: .heavy).width(.compressed))
+                    .foregroundStyle(resting ? ember : .primary)
+                    .contentTransition(.numericText(countsDown: resting))
+                Text(resting ? "rest" : state.elapsedOrigin == nil ? "paused" : "elapsed")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
+            .fixedSize()
+        }
+    }
+}
+
+/// One tick per set, lit as it's done. Past a couple of dozen sets the ticks
+/// would be slivers, so it falls back to a plain bar.
+private struct SetTicks: View {
+    let done: Int
+    let total: Int
+
+    var body: some View {
+        if total > 0 && total <= 24 {
+            HStack(spacing: 3) {
+                ForEach(0..<total, id: \.self) { i in
+                    Capsule()
+                        .fill(i < done ? AnyShapeStyle(ember) : AnyShapeStyle(.quaternary))
+                        .frame(height: 5)
+                }
+            }
+            .accessibilityElement()
+            .accessibilityLabel("\(done) of \(total) sets done")
+        } else {
+            ProgressView(value: Double(done), total: Double(max(total, 1))).tint(ember)
+        }
+    }
+}
+
+/// The two moments you reach for the phone between sets, as buttons that work
+/// without unlocking: tick off the set you just did, or deal with the rest timer.
+private struct ActionRow: View {
+    let state: WorkoutActivityAttributes.ContentState
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if let end = state.restEndsAt, end > .now {
+                Button(intent: AddRestIntent()) {
+                    Label("30s", systemImage: "plus").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .tint(.primary)
+                Button(intent: SkipRestIntent()) {
+                    Label("Skip rest", systemImage: "forward.end.fill").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(ember)
+                .foregroundStyle(.black)
+            } else if state.currentExercise != nil {
+                Button(intent: CompleteNextSetIntent()) {
+                    Label("Done", systemImage: "checkmark").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(ember)
+                .foregroundStyle(.black)
+                .accessibilityLabel(state.nextSet.map { "Done, \($0)" } ?? "Done set")
+            }
+        }
+        .font(.subheadline.weight(.bold))
+        .controlSize(.large)
+        .buttonBorderShape(.capsule)
+    }
+}

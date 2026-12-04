@@ -8,6 +8,7 @@ import {
   WorkoutTemplateData,
 } from '@/types/workout';
 import { z } from 'zod';
+import { ADHOC_TEMPLATE_ID } from '@/lib/adhoc';
 import { updateSessionSchema } from '@/lib/validation/activeSession';
 import { errorResponse, successResponse } from '@/lib/api/response';
 
@@ -89,13 +90,17 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    const [workoutTemplate] = await db
-      .select({ id: workoutTemplates.id })
-      .from(workoutTemplates)
-      .where(and(eq(workoutTemplates.id, templateId), eq(workoutTemplates.userId, userId)));
+    // An ad-hoc workout (started empty, exercises added as you go) has no
+    // saved template behind it; its snapshot is the only template there is.
+    if (templateId !== ADHOC_TEMPLATE_ID) {
+      const [workoutTemplate] = await db
+        .select({ id: workoutTemplates.id })
+        .from(workoutTemplates)
+        .where(and(eq(workoutTemplates.id, templateId), eq(workoutTemplates.userId, userId)));
 
-    if (!workoutTemplate) {
-      return errorResponse('Template not found or not owned by user', 404);
+      if (!workoutTemplate) {
+        return errorResponse('Template not found or not owned by user', 404);
+      }
     }
 
     const now = new Date();
