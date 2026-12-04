@@ -90,11 +90,11 @@ private struct CrewRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text((entry.name ?? "Someone") + (entry.isCurrentUser ? " (you)" : ""))
                     .font(.body.weight(.semibold))
-                Text(HeatTier.of(entry.level).name)
+                Text(MetalTier.of(entry.level).name)
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            HeatBadge(level: entry.level, size: 38)
+            MetalBadge(level: entry.level, size: 38)
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(Format.compact(Double(entry.points)))
                     .font(.figure(.headline))

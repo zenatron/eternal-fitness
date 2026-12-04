@@ -5,7 +5,7 @@ import {
   getXPForNextLevel,
   getLevelProgress,
   getLevelTitle,
-  HEAT_TIERS,
+  METAL_TIERS,
 } from '@/utils/levels';
 
 /**
@@ -115,30 +115,35 @@ describe('getLevelProgress', () => {
 });
 
 describe('getLevelTitle', () => {
-  test('names the heat band each level falls in', () => {
-    expect(getLevelTitle(1)).toBe('Black Heat');
-    expect(getLevelTitle(4)).toBe('Black Heat');
-    expect(getLevelTitle(5)).toBe('Dull Red');
-    expect(getLevelTitle(19)).toBe('Cherry');
-    expect(getLevelTitle(20)).toBe('Orange');
-    expect(getLevelTitle(50)).toBe('Welding Heat');
-    expect(getLevelTitle(999)).toBe('Welding Heat');
+  test('names the metal each level has reached', () => {
+    expect(getLevelTitle(1)).toBe('Gallium');
+    expect(getLevelTitle(2)).toBe('Gallium');
+    expect(getLevelTitle(3)).toBe('Bismuth');
+    expect(getLevelTitle(10)).toBe('Aluminium');
+    expect(getLevelTitle(19)).toBe('Gold');
+    expect(getLevelTitle(20)).toBe('Inconel');
+    expect(getLevelTitle(54)).toBe('Carbide');
+    expect(getLevelTitle(55)).toBe('Neutronium');
+    expect(getLevelTitle(999)).toBe('Neutronium');
   });
 
-  test('never falls below the first band', () => {
-    expect(getLevelTitle(0)).toBe('Black Heat');
-    expect(getLevelTitle(-5)).toBe('Black Heat');
+  test('never falls below the first rank', () => {
+    expect(getLevelTitle(0)).toBe('Gallium');
+    expect(getLevelTitle(-5)).toBe('Gallium');
   });
 
-  test('bands get hotter and longer as they go', () => {
-    for (let i = 1; i < HEAT_TIERS.length; i++) {
-      expect(HEAT_TIERS[i].celsius).toBeGreaterThan(HEAT_TIERS[i - 1].celsius);
+  test('fifteen ranks, each melting hotter and lasting at least as long', () => {
+    expect(METAL_TIERS.length).toBe(15);
+    for (let i = 1; i < METAL_TIERS.length; i++) {
+      const prev = METAL_TIERS[i - 1].celsius!, cur = METAL_TIERS[i].celsius;
+      if (cur !== null) expect(cur).toBeGreaterThan(prev);
       if (i > 1) {
-        const prev = HEAT_TIERS[i - 1].minLevel - HEAT_TIERS[i - 2].minLevel;
-        const cur = HEAT_TIERS[i].minLevel - HEAT_TIERS[i - 1].minLevel;
-        expect(cur).toBeGreaterThanOrEqual(prev);
+        const before = METAL_TIERS[i - 1].minLevel - METAL_TIERS[i - 2].minLevel;
+        const now = METAL_TIERS[i].minLevel - METAL_TIERS[i - 1].minLevel;
+        expect(now).toBeGreaterThanOrEqual(before);
       }
     }
+    expect(METAL_TIERS.at(-1)!.celsius).toBeNull();
   });
 });
 

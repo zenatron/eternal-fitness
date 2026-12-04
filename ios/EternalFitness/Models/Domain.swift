@@ -29,58 +29,57 @@ enum Levels {
     }
 
     /// The rank's name: the heat this level has reached.
-    static func title(for level: Int) -> String { HeatTier.of(level).name }
+    static func title(for level: Int) -> String { MetalTier.of(level).name }
 }
 
-/// Ranks are the colours a smith reads heat by (HEAT_TIERS in utils/levels.ts).
-/// Before pyrometers, steel's glow was the thermometer: dull red, cherry,
-/// orange, yellow, white, and at welding heat the surface throws sparks.
-enum HeatTier: Int, CaseIterable, Identifiable, Comparable {
-    case black, dullRed, cherry, orange, yellow, white, welding
+/// Ranks are metals, in the order of the heat it takes to melt them
+/// (METAL_TIERS in utils/levels.ts). Gallium melts in your hand; tungsten
+/// holds out past 3,400 °C; neutron-star matter doesn't melt at all.
+enum MetalTier: Int, CaseIterable, Identifiable, Comparable {
+    case gallium, bismuth, lead, magnesium, aluminium, bronze, gold, inconel
+    case damascus, titanium, iridium, osmium, tungsten, carbide, neutronium
 
     var id: Int { rawValue }
     static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
 
-    static func of(_ level: Int) -> HeatTier {
-        allCases.last { level >= $0.minLevel } ?? .black
+    static func of(_ level: Int) -> MetalTier {
+        allCases.last { level >= $0.minLevel } ?? .gallium
     }
 
     var name: String {
         switch self {
-        case .black: "Black Heat"; case .dullRed: "Dull Red"; case .cherry: "Cherry"; case .orange: "Orange"
-        case .yellow: "Yellow"; case .white: "White"; case .welding: "Welding Heat"
+        case .gallium: "Gallium"; case .bismuth: "Bismuth"; case .lead: "Lead"; case .magnesium: "Magnesium"
+        case .aluminium: "Aluminium"; case .bronze: "Bronze"; case .gold: "Gold"; case .inconel: "Inconel"
+        case .damascus: "Damascus"; case .titanium: "Titanium"; case .iridium: "Iridium"; case .osmium: "Osmium"
+        case .tungsten: "Tungsten"; case .carbide: "Carbide"; case .neutronium: "Neutronium"
         }
     }
 
     var minLevel: Int {
-        switch self {
-        case .black: 1; case .dullRed: 5; case .cherry: 10; case .orange: 20
-        case .yellow: 30; case .white: 40; case .welding: 50
-        }
+        [1, 3, 5, 7, 10, 13, 16, 20, 24, 28, 32, 37, 42, 48, 55][rawValue]
     }
 
     /// The first level of the next rank, if there is one.
-    var nextLevel: Int? { HeatTier(rawValue: rawValue + 1)?.minLevel }
+    var nextLevel: Int? { MetalTier(rawValue: rawValue + 1)?.minLevel }
 
-    /// The approximate temperature that colour means.
-    var celsius: Int {
-        switch self {
-        case .black: 450; case .dullRed: 650; case .cherry: 800; case .orange: 950
-        case .yellow: 1100; case .white: 1250; case .welding: 1350
-        }
+    /// Melting point in °C; nil for neutronium, which no forge melts.
+    var celsius: Int? {
+        [30, 271, 327, 650, 660, 950, 1064, 1330, 1425, 1668, 2446, 3033, 3422, 3990, nil][rawValue]
     }
 
-    func temperature(metric: Bool) -> String {
-        metric ? "\(celsius)°C" : "\(Int((Double(celsius) * 9 / 5 + 32).rounded(.toNearestOrAwayFromZero) / 10) * 10)°F"
+    /// Alloys and the carbide melt over a range, so their figure is approximate.
+    private var approximate: Bool { [.bronze, .inconel, .damascus, .carbide].contains(self) }
+
+    /// "melts at 660°C", or what neutronium does instead.
+    func meltingPoint(metric: Bool) -> String {
+        guard let c = celsius else { return "never melts" }
+        let value = metric ? c : Int((Double(c) * 9 / 5 + 32).rounded())
+        return "melts at " + (approximate ? "~" : "") + value.formatted() + (metric ? "°C" : "°F")
     }
 
-    /// Where this rank sits on the Heat ramp, for metal drawn at its colour.
-    var heat: Double {
-        switch self {
-        case .black: 0.12; case .dullRed: 0.3; case .cherry: 0.48; case .orange: 0.68
-        case .yellow: 0.86; case .white: 0.96; case .welding: 1
-        }
-    }
+    /// How hot the reward screen's billet stays for this rank: hotter the
+    /// further up the scale, so a veteran's metal still glows.
+    var heat: Double { 0.28 + 0.72 * Double(rawValue) / Double(Self.allCases.count - 1) }
 }
 
 // MARK: utils/oneRepMax.ts

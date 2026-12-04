@@ -40,10 +40,10 @@ struct FinishedSheet: View {
     /// still has light to read by.
     private var restingHeat: Double {
         guard let after = pointsAfter else { return 0.5 }
-        return max(0.28, HeatTier.of(Levels.level(for: after)).heat)
+        return max(0.28, MetalTier.of(Levels.level(for: after)).heat)
     }
-    private var tierBefore: HeatTier? { model.pointsBefore.map { HeatTier.of(Levels.level(for: $0)) } }
-    private var tierAfter: HeatTier? { pointsAfter.map { HeatTier.of(Levels.level(for: $0)) } }
+    private var tierBefore: MetalTier? { model.pointsBefore.map { MetalTier.of(Levels.level(for: $0)) } }
+    private var tierAfter: MetalTier? { pointsAfter.map { MetalTier.of(Levels.level(for: $0)) } }
 
     private var target: Double { result.totalAwarded ?? result.workoutXP ?? 0 }
     private var prs: [CompletionResult.NewPR] { result.newPRs ?? [] }
@@ -118,7 +118,10 @@ struct FinishedSheet: View {
             .padding(.bottom, 8)
             // The flash comes off the metal, so it is brightest there and has no edge.
             RadialGradient(colors: [.white.opacity(flash), .white.opacity(flash * 0.35), .clear],
-                           center: UnitPoint(x: 0.5, y: 0.5), startRadius: 0, endRadius: 300)
+                           center: UnitPoint(x: 0.5, y: 0.55), startRadius: 0, endRadius: 200)
+                .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.3),
+                                             .init(color: .black, location: 0.75), .init(color: .clear, location: 1)],
+                                     startPoint: .top, endPoint: .bottom))
                 .blendMode(.plusLighter).allowsHitTesting(false)
                 .padding(.horizontal, -40)
         }
@@ -159,11 +162,11 @@ struct FinishedSheet: View {
 
     @ViewBuilder
     private var details: some View {
+        if let before = model.pointsBefore, !duplicate { levelBar(before: before) }
         if rankedUp, let tier = tierAfter, !duplicate {
             RankUpCard(tier: tier, level: Levels.level(for: pointsAfter ?? 0), metric: model.useMetric, animate: !reduceMotion && !voiceOver)
-                .transition(.scale(scale: 0.6).combined(with: .opacity))
+                .transition(.scale(scale: 0.6, anchor: .top).combined(with: .opacity))
         }
-        if let before = model.pointsBefore, !duplicate { levelBar(before: before) }
         if let totals = model.lastSessionTotals {
             HStack {
                 Figure(value: Format.duration(seconds: totals.seconds), label: "time")
@@ -182,11 +185,11 @@ struct FinishedSheet: View {
     private func levelBar(before: Int) -> some View {
         let points = shownPoints ?? before
         let level = Levels.level(for: points)
-        let tier = HeatTier.of(level)
+        let tier = MetalTier.of(level)
         let next = Levels.xp(forLevel: level + 1)
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                HeatBadge(level: level, size: 48)
+                MetalBadge(level: level, size: 48)
                     .id(level)
                     .transition(.scale(scale: 1.8).combined(with: .opacity))
                 VStack(alignment: .leading, spacing: 1) {
@@ -197,12 +200,12 @@ struct FinishedSheet: View {
                             Text("LEVEL UP")
                                 .font(.caption2.weight(.heavy)).tracking(1)
                                 .padding(.horizontal, 7).padding(.vertical, 3)
-                                .background(tier.barColor, in: .capsule)
-                                .foregroundStyle(tier <= .cherry ? .white : .black)
+                                .background(tier.accent, in: .capsule)
+                                .foregroundStyle(tier.onAccent)
                                 .transition(.scale(scale: 0.4).combined(with: .opacity))
                         }
                     }
-                    Text(tier.name + " · " + tier.temperature(metric: model.useMetric))
+                    Text(tier.name + " · " + tier.meltingPoint(metric: model.useMetric))
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
                 Spacer(minLength: 0)
@@ -211,9 +214,9 @@ struct FinishedSheet: View {
                 ZStack(alignment: .leading) {
                     Capsule().fill(.white.opacity(0.1))
                     Capsule()
-                        .fill(LinearGradient(colors: [tier.barColor.mix(with: .black, by: 0.25), tier.barColor], startPoint: .leading, endPoint: .trailing))
+                        .fill(LinearGradient(colors: [tier.accent.mix(with: .black, by: 0.25), tier.accent], startPoint: .leading, endPoint: .trailing))
                         .frame(width: max(10, geo.size.width * Levels.progress(points: points)))
-                        .shadow(color: tier.barColor.opacity(0.5), radius: 5)
+                        .shadow(color: tier.accent.opacity(0.5), radius: 5)
                 }
             }
             .frame(height: 10)
@@ -400,7 +403,7 @@ struct FinishedSheet: View {
             if let before = model.pointsBefore, let after = pointsAfter {
                 shownPoints = after
                 leveledUp = Levels.level(for: after) > Levels.level(for: before)
-                rankedUp = HeatTier.of(Levels.level(for: after)) > HeatTier.of(Levels.level(for: before))
+                rankedUp = MetalTier.of(Levels.level(for: after)) > MetalTier.of(Levels.level(for: before))
             }
         }
         if animated { withAnimation(.smooth(duration: 0.4), apply) } else { apply() }
@@ -556,7 +559,7 @@ private struct Sparks: View {
 /// Shown when a workout carries you into a hotter rank: the new badge, large,
 /// cast in with a flash, and what the rank is called.
 private struct RankUpCard: View {
-    let tier: HeatTier
+    let tier: MetalTier
     let level: Int
     let metric: Bool
     let animate: Bool
@@ -564,12 +567,12 @@ private struct RankUpCard: View {
 
     var body: some View {
         HStack(spacing: 16) {
-            HeatBadge(level: level, size: 92)
+            MetalBadge(level: level, size: 92)
                 .scaleEffect(cast ? 1 : 1.6)
                 .brightness(cast ? 0 : 0.6)
                 .padding(.vertical, 6)
             VStack(alignment: .leading, spacing: 3) {
-                Text("NEW RANK").font(.caption2.weight(.heavy)).tracking(1.4).foregroundStyle(tier.barColor)
+                Text("NEW RANK").font(.caption2.weight(.heavy)).tracking(1.4).foregroundStyle(tier.accent)
                 Text(tier.name).font(.figure(.largeTitle)).lineLimit(1).minimumScaleFactor(0.6)
                 Text(Self.line(tier, metric: metric))
                     .font(.footnote).foregroundStyle(.secondary)
@@ -582,14 +585,14 @@ private struct RankUpCard: View {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .fill(Theme.card)
                 .overlay(alignment: .leading) {
-                    RadialGradient(colors: [tier.barColor.opacity(0.35 * max(0.4, tier.glow)), .clear],
+                    RadialGradient(colors: [tier.accent.opacity(0.35), .clear],
                                    center: UnitPoint(x: 0.18, y: 0.5), startRadius: 4, endRadius: 190)
                 }
                 .clipShape(.rect(cornerRadius: 22, style: .continuous))
         }
         .overlay {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(tier.barColor.opacity(0.45), lineWidth: 1)
+                .strokeBorder(tier.accent.opacity(0.45), lineWidth: 1)
         }
         .onAppear {
             if animate { withAnimation(.spring(response: 0.45, dampingFraction: 0.55).delay(0.05)) { cast = true } } else { cast = true }
@@ -598,12 +601,11 @@ private struct RankUpCard: View {
         .accessibilityLabel("New rank: \(tier.name), level \(level)")
     }
 
-    static func line(_ tier: HeatTier, metric: Bool) -> String {
-        let t = tier.temperature(metric: metric)
+    static func line(_ tier: MetalTier, metric: Bool) -> String {
+        let melts = tier.meltingPoint(metric: metric)
         if let next = tier.nextLevel {
-            let nextTier = HeatTier.of(next)
-            return "Steel at \(t). \(nextTier.name) begins at level \(next)."
+            return "\(tier.name) \(melts). \(MetalTier.of(next).name) is next, at level \(next)."
         }
-        return "Steel at \(t): hot enough to fuse. The top of the scale."
+        return "Neutron-star matter: no forge on Earth can melt it. The top of the scale."
     }
 }

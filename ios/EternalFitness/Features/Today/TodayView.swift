@@ -274,21 +274,21 @@ struct TodayView: View {
     }
 
     private func levelCard(_ d: Dashboard) -> some View {
-        let tier = HeatTier.of(d.level)
+        let tier = MetalTier.of(d.level)
         return NavigationLink {
             RanksView(points: d.totalPoints)
         } label: {
             Card {
                 HStack(spacing: 14) {
-                    HeatBadge(level: d.level, size: 52)
+                    MetalBadge(level: d.level, size: 52)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Level \(d.level)").font(.figure(.title2)).foregroundStyle(.primary)
-                        Text(tier.name + " · " + tier.temperature(metric: model.useMetric))
+                        Text(tier.name)
                             .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     }
                     Spacer(minLength: 8)
                     VStack(alignment: .trailing, spacing: 6) {
-                        EmberBar(value: Levels.progress(points: d.totalPoints), color: tier.barColor)
+                        EmberBar(value: Levels.progress(points: d.totalPoints), color: tier.accent)
                         Text("\(Levels.xp(forLevel: d.level + 1) - d.totalPoints) XP to level \(d.level + 1)")
                             .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     }

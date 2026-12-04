@@ -49,38 +49,47 @@ export function getLevelProgress(points: number): {
 }
 
 /**
- * Ranks are the colours a smith reads heat by. Before pyrometers, a smith
- * judged temperature by the steel's glow: dull red, cherry, orange, yellow,
- * white, and at welding heat the surface throws sparks. A rank is how hot
- * you have made yourself; each band is longer than the last.
+ * Ranks are metals, in the order of the heat it takes to melt them: a
+ * gallium spoon melts in your hand, tungsten holds out past 3,400 °C. A rank
+ * is the hardest metal your forge can work so far; each band is at least as
+ * long as the last. The last rank is neutron-star matter, which no forge
+ * melts at all.
  */
-export interface HeatTier {
-  key: 'black' | 'dull-red' | 'cherry' | 'orange' | 'yellow' | 'white' | 'welding';
+export interface MetalTier {
+  key: string;
   name: string;
   minLevel: number;
-  /** The approximate temperature that colour means, in °C. */
-  celsius: number;
-  /** The colour of steel at that heat. */
+  /** Melting point in °C (approximate for alloys); null for neutronium. */
+  celsius: number | null;
+  /** The ingot's colour. */
   color: string;
 }
 
-export const HEAT_TIERS: readonly HeatTier[] = [
-  { key: 'black', name: 'Black Heat', minLevel: 1, celsius: 450, color: '#5A524D' },
-  { key: 'dull-red', name: 'Dull Red', minLevel: 5, celsius: 650, color: '#8E2A1B' },
-  { key: 'cherry', name: 'Cherry', minLevel: 10, celsius: 800, color: '#C8321F' },
-  { key: 'orange', name: 'Orange', minLevel: 20, celsius: 950, color: '#EC6A1C' },
-  { key: 'yellow', name: 'Yellow', minLevel: 30, celsius: 1100, color: '#F7B32B' },
-  { key: 'white', name: 'White', minLevel: 40, celsius: 1250, color: '#FFF0C4' },
-  { key: 'welding', name: 'Welding Heat', minLevel: 50, celsius: 1350, color: '#FFFFFF' },
+export const METAL_TIERS: readonly MetalTier[] = [
+  { key: 'gallium', name: 'Gallium', minLevel: 1, celsius: 30, color: '#C9D1D6' },
+  { key: 'bismuth', name: 'Bismuth', minLevel: 3, celsius: 271, color: '#B98FC4' },
+  { key: 'lead', name: 'Lead', minLevel: 5, celsius: 327, color: '#6E7378' },
+  { key: 'magnesium', name: 'Magnesium', minLevel: 7, celsius: 650, color: '#DADAD3' },
+  { key: 'aluminium', name: 'Aluminium', minLevel: 10, celsius: 660, color: '#B4B9BE' },
+  { key: 'bronze', name: 'Bronze', minLevel: 13, celsius: 950, color: '#B07A3A' },
+  { key: 'gold', name: 'Gold', minLevel: 16, celsius: 1064, color: '#E0B341' },
+  { key: 'inconel', name: 'Inconel', minLevel: 20, celsius: 1330, color: '#8C8A80' },
+  { key: 'damascus', name: 'Damascus', minLevel: 24, celsius: 1425, color: '#5F6266' },
+  { key: 'titanium', name: 'Titanium', minLevel: 28, celsius: 1668, color: '#7D86B0' },
+  { key: 'iridium', name: 'Iridium', minLevel: 32, celsius: 2446, color: '#DCD8CB' },
+  { key: 'osmium', name: 'Osmium', minLevel: 37, celsius: 3033, color: '#8FA6BF' },
+  { key: 'tungsten', name: 'Tungsten', minLevel: 42, celsius: 3422, color: '#55595E' },
+  { key: 'carbide', name: 'Carbide', minLevel: 48, celsius: 3990, color: '#34363B' },
+  { key: 'neutronium', name: 'Neutronium', minLevel: 55, celsius: null, color: '#E6EEFF' },
 ];
 
-export function getHeatTier(level: number): HeatTier {
-  let tier = HEAT_TIERS[0];
-  for (const t of HEAT_TIERS) if (level >= t.minLevel) tier = t;
+export function getMetalTier(level: number): MetalTier {
+  let tier = METAL_TIERS[0];
+  for (const t of METAL_TIERS) if (level >= t.minLevel) tier = t;
   return tier;
 }
 
-/** The rank's name: the heat this level has reached. */
+/** The rank's name: the metal this level has reached. */
 export function getLevelTitle(level: number): string {
-  return getHeatTier(level).name;
+  return getMetalTier(level).name;
 }
