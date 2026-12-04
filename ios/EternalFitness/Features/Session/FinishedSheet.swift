@@ -46,7 +46,9 @@ struct FinishedSheet: View {
     private var tierAfter: MetalTier? { pointsAfter.map { MetalTier.of(Levels.level(for: $0)) } }
 
     private var target: Double { result.totalAwarded ?? result.workoutXP ?? 0 }
-    private var prs: [CompletionResult.NewPR] { result.newPRs ?? [] }
+    /// Records that beat a best you already had. A first-ever lift only sets
+    /// the mark, so it isn't celebrated as a record or paid for one.
+    private var prs: [CompletionResult.NewPR] { (result.newPRs ?? []).filter { $0.baseline != true } }
     private var unlocked: [String] { result.achievements?.newAchievements ?? [] }
     private var duplicate: Bool { result.deduplicated == true && result.workoutXP == nil }
     private var sets: Int { model.lastSessionTotals?.sets ?? 0 }

@@ -1,21 +1,36 @@
 /*
- * Level N starts at 15·(N−1)² XP, so level N to N+1 costs 30·N − 15.
+ * Level 2 comes at 250 XP, so every first workout levels up once, and level 3
+ * at 875. From there, level N to N+1 costs 400 + 25·N: about one and a half
+ * workouts early on, five around level 50, nine near level 100.
  *
- * Against a typical session (100 XP + 10 a set, so ~250) at 3–4 a week:
- * level 5 after the first workout, 10 in the second week, 20 in about six
- * weeks, 50 in under a year, 100 after about three. Levels come often, but
- * the ranks stretch: each one spans more XP than the one before.
+ * Against a typical session (~400 XP: 100 for finishing, 10 a set, 25 for
+ * each exercise that beats its best) at 3–4 a week: Bismuth in the first
+ * week, Bronze in about ten weeks, Titanium in under a year, Neutronium in
+ * about three years. One workout never carries you through a whole rank.
  */
-const XP_PER_LEVEL_BASE = 15;
+const FIRST_LEVEL_XP = 250;
+const LEVEL_COST_BASE = 400;
+const LEVEL_COST_STEP = 25;
 
-export function getLevel(points: number): number {
-  if (points < 0) return 1;
-  return Math.floor(Math.sqrt(points / XP_PER_LEVEL_BASE)) + 1;
-}
-
+/** XP at which `level` starts. */
 export function getXPForLevel(level: number): number {
   if (level <= 1) return 0;
-  return (level - 1) * (level - 1) * XP_PER_LEVEL_BASE;
+  if (level === 2) return FIRST_LEVEL_XP;
+  // Σ over k = 1…level−1 of (400 + 25k): the cost of each step on the way.
+  const n = level - 1;
+  return LEVEL_COST_BASE * n + (LEVEL_COST_STEP * n * (n + 1)) / 2;
+}
+
+export function getLevel(points: number): number {
+  if (!(points >= FIRST_LEVEL_XP)) return 1;
+  // Invert 12.5·n² + 412.5·n = points for n = level − 1, then settle any
+  // floating-point miss against the exact thresholds.
+  const a = LEVEL_COST_STEP / 2;
+  const b = LEVEL_COST_BASE + LEVEL_COST_STEP / 2;
+  let level = Math.floor((-b + Math.sqrt(b * b + 4 * a * points)) / (2 * a)) + 1;
+  while (getXPForLevel(level + 1) <= points) level++;
+  while (level > 2 && getXPForLevel(level) > points) level--;
+  return Math.max(2, level);
 }
 
 export function getXPForNextLevel(points: number): number {

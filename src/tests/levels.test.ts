@@ -7,10 +7,12 @@ import {
   getLevelTitle,
   METAL_TIERS,
 } from '@/utils/levels';
+import { calculateWorkoutXP } from '@/lib/xp';
+import { TIER_POINTS } from '@/types/achievements';
 
 /**
- * Levelling is a quadratic curve: level N starts at (N-1)^2 * 15 points.
- * These are worth pinning because the curve is displayed on the profile and on
+ * Level 2 starts at 250 XP and level 3 at 875; from there level N to N+1
+ * costs 400 + 25·N, so level N starts at 400·(N−1) + 25·(N−1)·N/2. These are worth pinning because the curve is displayed on the profile and on
  * every victory screen, and because points only ever accumulate — a bug here
  * cannot self-correct.
  */
@@ -19,17 +21,17 @@ describe('getLevel', () => {
   test('starts at level 1, not 0', () => {
     expect(getLevel(0)).toBe(1);
     expect(getLevel(1)).toBe(1);
-    expect(getLevel(14)).toBe(1);
+    expect(getLevel(249)).toBe(1);
   });
 
   test('crosses at the documented thresholds', () => {
-    // (N-1)^2 * 15
-    expect(getLevel(15)).toBe(2);
-    expect(getLevel(59)).toBe(2);
-    expect(getLevel(60)).toBe(3);
-    expect(getLevel(135)).toBe(4);
-    expect(getLevel(4860)).toBe(19);
-    expect(getLevel(147_015)).toBe(100);
+    expect(getLevel(250)).toBe(2);
+    expect(getLevel(874)).toBe(2);
+    expect(getLevel(875)).toBe(3);
+    expect(getLevel(1_850)).toBe(5);
+    expect(getLevel(12_349)).toBe(19);
+    expect(getLevel(12_350)).toBe(20);
+    expect(getLevel(163_350)).toBe(100);
   });
 
   test('never returns below 1, even for negative points', () => {
@@ -65,11 +67,11 @@ describe('getXFForLevel / getLevel round trip', () => {
 
 describe('getXPForNextLevel', () => {
   test('reports the points still needed, not the next threshold', () => {
-    // Level 2 starts at 15, so at 0 points you need 15 more.
-    expect(getXPForNextLevel(0)).toBe(15);
-    expect(getXPForNextLevel(14)).toBe(1);
-    // At exactly 15 you are level 2, and level 3 starts at 60.
-    expect(getXPForNextLevel(15)).toBe(45);
+    // Level 2 starts at 250, so at 0 points you need 250 more.
+    expect(getXPForNextLevel(0)).toBe(250);
+    expect(getXPForNextLevel(249)).toBe(1);
+    // At exactly 250 you are level 2, and level 3 starts at 875.
+    expect(getXPForNextLevel(250)).toBe(625);
   });
 
   test('is always positive', () => {
@@ -81,20 +83,20 @@ describe('getXPForNextLevel', () => {
 
 describe('getLevelProgress', () => {
   test('sits at 0% on a level boundary', () => {
-    const p = getLevelProgress(15);
+    const p = getLevelProgress(250);
     expect(p.currentLevel).toBe(2);
-    expect(p.currentLevelXP).toBe(15);
-    expect(p.nextLevelXP).toBe(60);
+    expect(p.currentLevelXP).toBe(250);
+    expect(p.nextLevelXP).toBe(875);
     expect(p.progressInLevel).toBe(0);
     expect(p.percent).toBe(0);
   });
 
   test('reports partial progress within a level', () => {
-    // Level 2 spans 15..60, so 37 is 22/45 through it.
-    const p = getLevelProgress(37);
+    // Level 2 spans 250..875, so 500 is 250/625 through it.
+    const p = getLevelProgress(500);
     expect(p.currentLevel).toBe(2);
-    expect(p.progressInLevel).toBe(22);
-    expect(p.percent).toBe(Math.round((22 / 45) * 100));
+    expect(p.progressInLevel).toBe(250);
+    expect(p.percent).toBe(40);
   });
 
   test('percent stays within 0-100 across the range', () => {
@@ -150,20 +152,32 @@ describe('getLevelTitle', () => {
 });
 
 describe('pacing', () => {
-  // A steady lifter: 3.5 sessions a week of ~15 completed sets (250 XP each).
-  const perWeek = 3.5 * 250;
+  // A steady lifter: 3.5 sessions a week of ~18 sets and a record or two (~400 XP each).
+  const perWeek = 3.5 * 400;
   const weeksTo = (level: number) => getXPForLevel(level) / perWeek;
+  // The most one workout can earn: finishing, 25 sets, 4 exercises' records.
+  const biggestWorkout = calculateWorkoutXP({ records: 99, completedSets: 99 });
 
-  test('the first workout reaches lead, the third rank', () => {
-    expect(getLevel(250)).toBe(5);
-    expect(getLevelTitle(getLevel(250))).toBe('Lead');
+  test('a first workout levels up once and stays in the first rank', () => {
+    // Even the biggest first workout, with the achievements a first day can unlock.
+    const firstDay = biggestWorkout + 2 * TIER_POINTS.bronze;
+    expect(getLevel(firstDay)).toBe(2);
+    expect(getLevelTitle(getLevel(firstDay))).toBe('Gallium');
   });
 
-  test('levels come often; the top ranks take years', () => {
-    expect(weeksTo(10)).toBeLessThan(2);
-    expect(weeksTo(20)).toBeLessThan(8);
-    expect(weeksTo(50)).toBeGreaterThan(36);
-    expect(weeksTo(100)).toBeGreaterThan(156);
+  test('no rank can be crossed in a single workout', () => {
+    for (let i = 1; i < METAL_TIERS.length; i++) {
+      const span = getXPForLevel(METAL_TIERS[i].minLevel) - getXPForLevel(METAL_TIERS[i - 1].minLevel);
+      expect(span).toBeGreaterThan(biggestWorkout);
+    }
+  });
+
+  test('ranks stretch out: weeks early, years at the top', () => {
+    expect(weeksTo(3)).toBeLessThan(1.5);
+    expect(weeksTo(20)).toBeGreaterThan(6);
+    expect(weeksTo(20)).toBeLessThan(12);
+    expect(weeksTo(50)).toBeGreaterThan(30);
+    expect(weeksTo(100)).toBeGreaterThan(104);
   });
 
   test('each rank takes more XP to cross than the one before', () => {

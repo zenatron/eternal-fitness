@@ -27,6 +27,8 @@ interface VictoryData {
     exerciseName: string;
     type: string;
     value: number;
+    /** A first-ever lift: it sets the mark rather than beating one. */
+    baseline?: boolean;
   }>;
   useMetric: boolean;
 }
@@ -381,7 +383,8 @@ export default function VictoryPopup({ data, isOpen, onContinue }: VictoryPopupP
   }, [data.totalVolume, data.totalDistance, data.totalSets, data.totalExercises, data.durationMinutes, data.useMetric]);
 
   const formattedPRs = useMemo(() => {
-    return data.newPRs.map(pr => ({
+    // Only records that beat a best you already had; a first lift just sets the mark.
+    return data.newPRs.filter(pr => !pr.baseline).map(pr => ({
       ...pr,
       formattedValue: formatPRValue(pr.value, pr.type as PRType, data.useMetric),
     }));
@@ -484,7 +487,7 @@ export default function VictoryPopup({ data, isOpen, onContinue }: VictoryPopupP
               </div>
 
               <div className="relative px-6 sm:px-8 pb-6 space-y-4">
-                {data.newPRs.length > 0 && (
+                {formattedPRs.length > 0 && (
                   <motion.div
                     initial={prefersReducedMotion ? {} : { opacity: 0 }}
                     animate={prefersReducedMotion ? {} : { opacity: 1 }}
@@ -493,7 +496,7 @@ export default function VictoryPopup({ data, isOpen, onContinue }: VictoryPopupP
                   >
                     <div className="flex items-center gap-2 mb-2">
                       <h3 className="section-title">New personal records</h3>
-                      <span className="tag">{data.newPRs.length}</span>
+                      <span className="tag">{formattedPRs.length}</span>
                     </div>
                     {formattedPRs.map((pr, i) => (
                       <RecordCard key={`${pr.exerciseName}-${pr.type}`} pr={pr} formattedValue={pr.formattedValue} delay={0.8 + i * 0.1} />

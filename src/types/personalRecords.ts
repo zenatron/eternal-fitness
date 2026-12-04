@@ -98,6 +98,11 @@ export interface PRUpdate {
   sets?: number;
   avgWeight?: number;
   sessionId: string;
+  /**
+   * The first time this was ever measured for the exercise: it beats nothing,
+   * it only sets the mark. Still saved as the record, but earns no XP.
+   */
+  baseline?: boolean;
 }
 
 // PR comparison result

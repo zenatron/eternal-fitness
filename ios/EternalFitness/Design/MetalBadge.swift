@@ -327,7 +327,7 @@ struct RanksView: View {
             Section("Earning XP") {
                 LabeledContent("Finish a workout", value: "100")
                 LabeledContent("Each completed set, up to 25", value: "10")
-                LabeledContent("Each new record, up to 5", value: "50")
+                LabeledContent("Each exercise that beats its best, up to 4", value: "25")
                 LabeledContent("Achievements", value: "50 – 1,000")
             }
             .listRowBackground(Theme.card)

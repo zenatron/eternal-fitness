@@ -122,6 +122,8 @@ export const workoutSessions = pgTable(
     totalSets: integer('total_sets').notNull().default(0),
     totalExercises: integer('total_exercises').notNull().default(0),
     personalRecords: jsonb('personal_records'),
+    /** XP completing this session awarded; null for sessions from before it was stored. */
+    xpAwarded: integer('xp_awarded'),
     userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
     workoutTemplateId: text('workout_template_id').references(() => workoutTemplates.id),
   },

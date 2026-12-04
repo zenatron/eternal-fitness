@@ -11,7 +11,7 @@ import { getUserTimeZone } from '@/lib/userTimeZone';
 import { errorResponse, successResponse } from '@/lib/api/response';
 import { recomputePerformanceVolume } from '@/lib/volume';
 import { rebuildPersonalRecords } from '@/utils/personalRecords';
-import { calculateWorkoutXP } from '@/lib/xp';
+import { legacyWorkoutXP } from '@/lib/xp';
 import { snapshotNameSql } from '@/lib/sessionName';
 
 const performanceSchema = z.record(z.object({
@@ -392,7 +392,9 @@ export async function DELETE(
         await rebuildPersonalRecords(tx, userId);
 
         // Take back what completing it awarded, or delete-and-relog farms XP.
-        const xp = calculateWorkoutXP({ newPRs: Number(existing.personalRecords ?? 0), completedSets: Number(existing.totalSets ?? 0) });
+        const xp =
+          existing.xpAwarded ??
+          legacyWorkoutXP({ newPRs: Number(existing.personalRecords ?? 0), completedSets: Number(existing.totalSets ?? 0) });
         await tx
           .update(users)
           .set({ points: sql`GREATEST(0, ${users.points} - ${xp})` })

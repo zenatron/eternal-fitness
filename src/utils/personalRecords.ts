@@ -35,7 +35,7 @@ export function detectPersonalRecords(
 
     const currentMaxWeight = exercisePR?.maxWeight?.value || 0;
     if (maxWeight > currentMaxWeight) {
-      newPRs.push({ exerciseName, type: 'maxWeight', value: maxWeight, reps: repsAtMaxWeight, sessionId });
+      newPRs.push({ exerciseName, type: 'maxWeight', value: maxWeight, reps: repsAtMaxWeight, sessionId, baseline: currentMaxWeight <= 0 });
     }
 
     // Apply the per-side (dumbbell/unilateral) multiplier so volume PRs match
@@ -47,7 +47,7 @@ export function detectPersonalRecords(
 
     const currentMaxVolume = exercisePR?.maxVolume?.value || 0;
     if (totalVolume > currentMaxVolume) {
-      newPRs.push({ exerciseName, type: 'maxVolume', value: totalVolume, sets: strengthSets.length, avgWeight, sessionId });
+      newPRs.push({ exerciseName, type: 'maxVolume', value: totalVolume, sets: strengthSets.length, avgWeight, sessionId, baseline: currentMaxVolume <= 0 });
     }
 
     /*
@@ -69,6 +69,7 @@ export function detectPersonalRecords(
         weight: best.weight,
         reps: best.reps,
         sessionId,
+        baseline: currentMaxE1RM <= 0,
       });
     }
   }
@@ -78,13 +79,13 @@ export function detectPersonalRecords(
     const totalDuration = cardioSets.reduce((total, set) => total + (set.actualDuration || 0), 0);
     const currentMaxDuration = exercisePR?.maxDuration?.value || 0;
     if (totalDuration > currentMaxDuration) {
-      newPRs.push({ exerciseName, type: 'maxDuration', value: totalDuration, sessionId });
+      newPRs.push({ exerciseName, type: 'maxDuration', value: totalDuration, sessionId, baseline: currentMaxDuration <= 0 });
     }
 
     const totalDistance = cardioSets.reduce((total, set) => total + (set.actualDistance || 0), 0);
     const currentMaxDistance = exercisePR?.maxDistance?.value || 0;
     if (totalDistance > currentMaxDistance) {
-      newPRs.push({ exerciseName, type: 'maxDistance', value: totalDistance, sessionId });
+      newPRs.push({ exerciseName, type: 'maxDistance', value: totalDistance, sessionId, baseline: currentMaxDistance <= 0 });
     }
   }
 

@@ -191,6 +191,9 @@ nonisolated struct CompletionResult: Decodable, Sendable {
         var value: Double
         var reps: Int?
         var weight: Double?
+        /// The first time this was measured for the exercise: it sets the
+        /// mark rather than beating one, so it isn't shown as a record.
+        var baseline: Bool?
     }
     struct Created: Decodable, Sendable { var id: String }
 

@@ -11,7 +11,7 @@ import {
   type UserAchievements,
   type AchievementCategory,
 } from '@/types/achievements';
-import { calculateWorkoutXP, XP_PER_WORKOUT, XP_PER_PR, XP_PER_SET, MAX_XP_SETS, MAX_XP_PRS } from '@/lib/xp';
+import { calculateWorkoutXP, legacyWorkoutXP, recordsEarningXP, XP_PER_WORKOUT, XP_PER_RECORD, XP_PER_SET, MAX_XP_SETS, MAX_XP_RECORDS } from '@/lib/xp';
 
 const noAchievements = (unlocked: string[] = []): UserAchievements => ({
   unlockedAchievements: unlocked,
@@ -214,43 +214,72 @@ describe('calculatePointsForAchievements', () => {
 
 describe('calculateWorkoutXP', () => {
   test('a workout with no records is worth the flat award', () => {
-    expect(calculateWorkoutXP({ newPRs: 0 })).toBe(XP_PER_WORKOUT);
+    expect(calculateWorkoutXP({ records: 0 })).toBe(XP_PER_WORKOUT);
   });
 
   test('each record adds its bonus', () => {
-    expect(calculateWorkoutXP({ newPRs: 3 })).toBe(XP_PER_WORKOUT + 3 * XP_PER_PR);
+    expect(calculateWorkoutXP({ records: 3 })).toBe(XP_PER_WORKOUT + 3 * XP_PER_RECORD);
   });
 
   test('never awards less than the flat amount', () => {
     // A negative count reaching the SQL update would subtract points.
-    expect(calculateWorkoutXP({ newPRs: -5 })).toBe(XP_PER_WORKOUT);
-    expect(calculateWorkoutXP({ newPRs: Number.NaN })).toBe(XP_PER_WORKOUT);
-    expect(calculateWorkoutXP({ newPRs: Number.POSITIVE_INFINITY })).toBe(XP_PER_WORKOUT);
+    expect(calculateWorkoutXP({ records: -5 })).toBe(XP_PER_WORKOUT);
+    expect(calculateWorkoutXP({ records: Number.NaN })).toBe(XP_PER_WORKOUT);
+    expect(calculateWorkoutXP({ records: Number.POSITIVE_INFINITY })).toBe(XP_PER_WORKOUT);
   });
 
   test('fractional counts do not produce fractional points', () => {
-    expect(Number.isInteger(calculateWorkoutXP({ newPRs: 2.7 }))).toBe(true);
-    expect(calculateWorkoutXP({ newPRs: 2.7 })).toBe(XP_PER_WORKOUT + 2 * XP_PER_PR);
+    expect(Number.isInteger(calculateWorkoutXP({ records: 2.7 }))).toBe(true);
+    expect(calculateWorkoutXP({ records: 2.7 })).toBe(XP_PER_WORKOUT + 2 * XP_PER_RECORD);
   });
 
   test('is always positive, so the award is never a deduction', () => {
     for (const prs of [-100, -1, 0, 1, 5, 50]) {
-      expect(calculateWorkoutXP({ newPRs: prs })).toBeGreaterThan(0);
+      expect(calculateWorkoutXP({ records: prs })).toBeGreaterThan(0);
     }
   });
 
   test('pays for completed sets, up to a cap', () => {
-    expect(calculateWorkoutXP({ newPRs: 0, completedSets: 15 })).toBe(XP_PER_WORKOUT + 15 * XP_PER_SET);
-    expect(calculateWorkoutXP({ newPRs: 0, completedSets: 200 })).toBe(XP_PER_WORKOUT + MAX_XP_SETS * XP_PER_SET);
-    expect(calculateWorkoutXP({ newPRs: 0, completedSets: -3 })).toBe(XP_PER_WORKOUT);
+    expect(calculateWorkoutXP({ records: 0, completedSets: 15 })).toBe(XP_PER_WORKOUT + 15 * XP_PER_SET);
+    expect(calculateWorkoutXP({ records: 0, completedSets: 200 })).toBe(XP_PER_WORKOUT + MAX_XP_SETS * XP_PER_SET);
+    expect(calculateWorkoutXP({ records: 0, completedSets: -3 })).toBe(XP_PER_WORKOUT);
   });
 
   test('caps the records that count', () => {
-    expect(calculateWorkoutXP({ newPRs: 40 })).toBe(XP_PER_WORKOUT + MAX_XP_PRS * XP_PER_PR);
+    expect(calculateWorkoutXP({ records: 40 })).toBe(XP_PER_WORKOUT + MAX_XP_RECORDS * XP_PER_RECORD);
   });
 
   test('no achievement tier is worth more than a month of sessions', () => {
     for (const pts of Object.values(TIER_POINTS)) expect(pts).toBeLessThanOrEqual(2500);
     expect(TIER_POINTS.bronze).toBeLessThanOrEqual(XP_PER_WORKOUT);
   });
+
+describe('recordsEarningXP', () => {
+  const pr = (exerciseName: string, baseline = false) => ({ exerciseName, baseline });
+
+  test('counts each exercise once, however many of its records fell', () => {
+    expect(recordsEarningXP([pr('Bench'), pr('Bench'), pr('Bench'), pr('Squat')])).toBe(2);
+  });
+
+  test('a first-ever lift sets the mark and earns nothing', () => {
+    expect(recordsEarningXP([pr('Bench', true), pr('Squat', true), pr('Row', true)])).toBe(0);
+  });
+
+  test('an exercise counts if any of its records beat a real best', () => {
+    // e.g. its 1RM estimate is new (a baseline) but its heaviest set is a true record.
+    expect(recordsEarningXP([pr('Bench', true), pr('Bench')])).toBe(1);
+  });
+
+  test('a brand-new account\'s first workout earns no record XP', () => {
+    const firstDay = ['Bench', 'Squat', 'Row', 'Press', 'Curl'].flatMap(name => [pr(name, true), pr(name, true), pr(name, true)]);
+    expect(calculateWorkoutXP({ records: recordsEarningXP(firstDay), completedSets: 15 })).toBe(XP_PER_WORKOUT + 15 * XP_PER_SET);
+  });
+});
+
+describe('legacyWorkoutXP', () => {
+  test('takes back what older sessions were awarded: 50 a record, up to five', () => {
+    expect(legacyWorkoutXP({ newPRs: 3, completedSets: 10 })).toBe(100 + 100 + 150);
+    expect(legacyWorkoutXP({ newPRs: 12, completedSets: 40 })).toBe(100 + 250 + 250);
+  });
+});
 });

@@ -7,17 +7,28 @@ import Foundation
 // MARK: utils/levels.ts
 
 enum Levels {
-    /// Level N starts at 15·(N−1)² XP: see utils/levels.ts for the pacing.
-    private static let base = 15.0
+    /// Level 2 comes at 250 XP and level 3 at 875; from there, level N to N+1
+    /// costs 400 + 25·N.
+    /// See utils/levels.ts for the pacing. Keep the two in step.
+    private static let firstLevel = 250
+    private static let costBase = 400
+    private static let costStep = 25
 
     static func level(for points: Int) -> Int {
-        guard points >= 0 else { return 1 }
-        return Int((Double(points) / base).squareRoot()) + 1
+        guard points >= firstLevel else { return 1 }
+        let a = Double(costStep) / 2, b = Double(costBase) + Double(costStep) / 2
+        var level = Int((-b + (b * b + 4 * a * Double(points)).squareRoot()) / (2 * a)) + 1
+        while xp(forLevel: level + 1) <= points { level += 1 }
+        while level > 2 && xp(forLevel: level) > points { level -= 1 }
+        return max(2, level)
     }
 
+    /// XP at which `level` starts.
     static func xp(forLevel level: Int) -> Int {
         guard level > 1 else { return 0 }
-        return (level - 1) * (level - 1) * Int(base)
+        guard level > 2 else { return firstLevel }
+        let n = level - 1
+        return costBase * n + costStep * n * (n + 1) / 2
     }
 
     /// 0...1 through the current level.
