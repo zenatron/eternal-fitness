@@ -80,7 +80,47 @@ struct HealthLinker {
     nonisolated struct LinkResponse: Decodable, Sendable { let results: [LinkResult] }
 
     /// What a run of links did.
-    struct Outcome { var linked = 0; var conflicts = 0; var duplicatesRemoved = 0 }
+    struct Outcome { var linked = 0; var conflicts = 0; var duplicatesRemoved = 0; var imported = 0 }
+
+    nonisolated struct ImportPayload: Encodable, Sendable {
+        let workoutId: String
+        let activity: String
+        let indoor: Bool
+        let name: String
+        let start: Date
+        let end: Date
+        let duration: Double
+        let distance: Double?
+        let source: String
+        let activeCalories: Double?
+        let avgHeartRate: Double?
+        let maxHeartRate: Double?
+    }
+    nonisolated struct ImportResult: Decodable, Sendable { let workoutId: String; let status: String; let sessionId: String? }
+    nonisolated struct ImportResponse: Decodable, Sendable { let results: [ImportResult] }
+
+    /// Adds cardio workouts as sessions. Ones already added come back as
+    /// "exists" and are only marked linked here.
+    func importCardio(_ workouts: [ExternalWorkout]) async throws -> Int {
+        var imported = 0
+        let eligible = workouts.filter { $0.cardioKind != nil }
+        for start in stride(from: 0, to: eligible.count, by: 100) {
+            let batch = eligible[start..<min(start + 100, eligible.count)].map { w in
+                ImportPayload(workoutId: w.id.uuidString, activity: w.cardioKind!, indoor: w.indoor, name: w.sessionName,
+                              start: w.start, end: w.end, duration: max(1, w.moving.rounded()),
+                              distance: w.distanceMeters.map { $0.rounded() }, source: w.source,
+                              activeCalories: w.activeCalories.map { ($0 * 10).rounded() / 10 },
+                              avgHeartRate: w.avgHeartRate.map { $0.rounded() }, maxHeartRate: w.maxHeartRate.map { $0.rounded() })
+            }
+            let response: ImportResponse = try await api.send("POST", "api/session/health-import", body: ["workouts": batch])
+            for r in response.results {
+                guard let id = r.sessionId else { continue }
+                health.markLinked(sessionId: id, workoutId: r.workoutId)
+                if r.status == "imported" { imported += 1 }
+            }
+        }
+        return imported
+    }
 
     /// Links each pair, in batches the server accepts, then deletes any
     /// workout Eternal itself wrote for those sessions.
@@ -110,6 +150,23 @@ struct HealthLinker {
         return outcome
     }
 
+    /// Whether a session's own time disagrees with its Watch workout's enough
+    /// to ask which to keep: five minutes at either end, or a fifth of the time.
+    static func timesDiffer(completedAt: Date?, duration: Double?, watch w: ExternalWorkout) -> Bool {
+        guard let completedAt else { return true }
+        let trained = duration ?? 0
+        return abs(completedAt.timeIntervalSince(w.end)) > 300
+            || abs(trained - w.moving) > max(300, 0.2 * w.moving)
+    }
+
+    /// Moves a session to the Watch's times: finished when it stopped, as
+    /// long as it was moving. Totals, streak and records follow the edit.
+    func useWatchTime(sessionId: String, watch w: ExternalWorkout) async throws {
+        nonisolated struct Payload: Encodable, Sendable { let completedAt: Date; let duration: Int }
+        try await api.sendIgnoringResult("PUT", "api/session/\(sessionId)",
+                                         body: Payload(completedAt: min(w.end, .now), duration: max(60, Int(w.moving.rounded()))))
+    }
+
     /// Right after a finish: links the Watch workout if it is already saved.
     /// Usually it isn't yet (the Watch is stopped after the phone), and the
     /// next `reconcileRecent` picks it up.
@@ -123,10 +180,15 @@ struct HealthLinker {
     }
 
     /// Links the last ten days' unlinked sessions to Watch workouts saved
-    /// since. Cheap enough for every return to the foreground. Returns how
-    /// many it linked, so callers know to reload.
+    /// since, then adds the cardio left over as sessions of its own. Cheap
+    /// enough for every return to the foreground. Returns how many sessions
+    /// changed, so callers know to reload.
+    ///
+    /// `allowImport` is false while a workout is in progress: a run recorded
+    /// on the Watch during it should link to it when it finishes, not become
+    /// a session first and leave it nothing to link.
     @discardableResult
-    func reconcileRecent() async -> Int {
+    func reconcileRecent(allowImport: Bool = true) async -> Int {
         guard health.isEnabled, health.isAvailable else { return 0 }
         guard let page: SessionPage = try? await api.get("api/session-json", query: ["limit": "40"]) else { return 0 }
         // The server is the record: adopt links made on another device.
@@ -136,11 +198,18 @@ struct HealthLinker {
             guard let at = s.completedAt, at > since, s.healthWorkoutId == nil, !health.isLinked(session: s.id) else { return nil }
             return SessionWindow(id: s.id, completedAt: at, duration: s.duration)
         }
-        guard let earliest = open.map(\.start).min() else { return 0 }
-        let workouts = await health.externalWorkouts(from: earliest.addingTimeInterval(-3 * 3600), to: .now)
-            .filter { !health.isLinked(workout: $0.id) }
+        let workouts = await health.externalWorkouts(from: since, to: .now).filter { !health.isLinked(workout: $0.id) }
+        var changed = 0
         let pairs = HealthMatcher.match(open, workouts).map { ($0.session.id, $0.workout) }
-        guard !pairs.isEmpty else { return 0 }
-        return (try? await link(pairs))?.linked ?? 0
+        if !pairs.isEmpty { changed += (try? await link(pairs))?.linked ?? 0 }
+
+        // Cardio nothing matched. Twenty minutes after it ends, so a run
+        // logged in Eternal straight afterwards links rather than doubles.
+        guard allowImport else { return changed }
+        let matched = Set(pairs.map(\.1.id))
+        let settled = Date.now.addingTimeInterval(-20 * 60)
+        let cardio = workouts.filter { !matched.contains($0.id) && $0.end < settled && health.wantsImport($0) }
+        if !cardio.isEmpty { changed += (try? await importCardio(cardio)) ?? 0 }
+        return changed
     }
 }

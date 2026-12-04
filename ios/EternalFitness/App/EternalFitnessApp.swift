@@ -18,7 +18,7 @@ struct EternalFitnessApp: App {
                         await model.workout.reconcile()
                         await model.loadRecovery()
                         // Picks up a Watch workout stopped after the phone's finish.
-                        if await HealthLinker(api: model.api).reconcileRecent() > 0 { model.historyRevision += 1 }
+                        if await HealthLinker(api: model.api).reconcileRecent(allowImport: model.workout.active == nil) > 0 { model.historyRevision += 1 }
                     }
                 }
         }

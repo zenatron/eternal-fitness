@@ -1209,4 +1209,30 @@ export const exercises: ExerciseList = {
     equipment: ['None'],
     exerciseType: 'cardio',
   },
+  // Kinds of training the Watch records that the list above lacked, so a
+  // walk or hike added from Apple Health has an exercise of its own.
+  'Walking': {
+    name: 'Walking',
+    muscles: ['Quadriceps', 'Hamstrings', 'Calves', 'Glutes'],
+    equipment: ['None'],
+    exerciseType: 'cardio',
+  },
+  'Hiking': {
+    name: 'Hiking',
+    muscles: ['Quadriceps', 'Hamstrings', 'Calves', 'Glutes'],
+    equipment: ['None'],
+    exerciseType: 'cardio',
+  },
+  'HIIT': {
+    name: 'HIIT',
+    muscles: ['Full Body'],
+    equipment: ['None'],
+    exerciseType: 'cardio',
+  },
+  'Mixed Cardio': {
+    name: 'Mixed Cardio',
+    muscles: ['Full Body'],
+    equipment: ['None'],
+    exerciseType: 'cardio',
+  },
 } as const;

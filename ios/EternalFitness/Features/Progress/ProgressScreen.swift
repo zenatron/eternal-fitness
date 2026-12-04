@@ -149,7 +149,8 @@ private struct Headline: View {
                     HStack(alignment: .top, spacing: 20) { cells }
                     Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 12) {
                         GridRow { cell(Format.number(s.hours.value), "hours", s.hours); cell(Format.volumeFigure(s.volume.value), Format.unit(metric), s.volume) }
-                        GridRow { cell("\(Int(s.sets.value))", "sets", s.sets); if let c = s.calories, c.measured > 0 { calories(c) } }
+                        GridRow { cell("\(Int(s.sets.value))", "sets", s.sets); if s.distance.value > 0 { distance(s.distance) } }
+                        if let c = s.calories, c.measured > 0 { GridRow { calories(c) } }
                     }
                 }
                 if let c = s.calories, c.measured > 0, c.measured < Int(s.workouts.value) {
@@ -165,7 +166,15 @@ private struct Headline: View {
         cell(Format.number(s.hours.value), "hours", s.hours)
         cell("\(Int(s.sets.value))", "sets", s.sets)
         cell(Format.volumeFigure(s.volume.value), Format.unit(metric), s.volume)
+        if s.distance.value > 0 { distance(s.distance) }
         if let c = s.calories, c.measured > 0 { calories(c) }
+    }
+
+    /// Metres from the server, in the person's unit; runs and rides from the
+    /// Watch land here once added.
+    private func distance(_ m: ProgressReport.Metric) -> some View {
+        let value = metric ? m.value / 1000 : m.value / 1609.344
+        return cell(Format.number(value, maxFraction: value < 100 ? 1 : 0), metric ? "km" : "mi", m)
     }
 
     private func calories(_ c: ProgressReport.Calories) -> some View {

@@ -51,7 +51,7 @@ struct TodayView: View {
                 await load()
                 // A Watch workout stopped since the last look links now; reload
                 // so its calories show without waiting for the next visit.
-                if await HealthLinker(api: model.api).reconcileRecent() > 0 { await load() }
+                if await HealthLinker(api: model.api).reconcileRecent(allowImport: model.workout.active == nil) > 0 { await load() }
                 await health.refresh()
             }
             .sheet(isPresented: $showProfile) { ProfileView() }

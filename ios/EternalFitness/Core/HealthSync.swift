@@ -119,8 +119,39 @@ nonisolated struct ExternalWorkout: Identifiable, Hashable, Sendable {
     var activeCalories: Double? = nil
     var avgHeartRate: Double? = nil
     var maxHeartRate: Double? = nil
+    /// Seconds moving; Health leaves pauses out. Falls back to the span.
+    var activeDuration: TimeInterval? = nil
+    var indoor: Bool = false
 
     var title: String { activity.displayName }
+    var moving: TimeInterval { activeDuration.flatMap { $0 > 0 ? $0 : nil } ?? duration }
+
+    /// The kind Eternal adds as a cardio session, or nil for workouts it
+    /// doesn't (strength, which belongs linked to a logged session; yoga).
+    var cardioKind: String? {
+        switch activity {
+        case .running: "running"
+        case .walking: "walking"
+        case .hiking: "hiking"
+        case .cycling, .handCycling: "cycling"
+        case .swimming: "swimming"
+        case .rowing: "rowing"
+        case .elliptical: "elliptical"
+        case .stairClimbing, .stairs: "stairs"
+        case .jumpRope: "jumpRope"
+        case .highIntensityIntervalTraining: "hiit"
+        case .mixedCardio, .crossTraining, .cardioDance, .kickboxing: "mixedCardio"
+        default: nil
+        }
+    }
+
+    /// "Outdoor Run", "Indoor Ride", "Walk".
+    var sessionName: String {
+        switch activity {
+        case .running, .cycling, .walking: (indoor ? "Indoor " : "Outdoor ") + title
+        default: title
+        }
+    }
     var duration: TimeInterval { end.timeIntervalSince(start) }
 }
 
@@ -157,6 +188,9 @@ final class HealthSync {
     private static let weightSeenKey = "healthWeightSeenAt"
     private static let heightSeenKey = "healthHeightSeenAt"
     private static let linkedKey = "healthLinkedSessions"
+    private static let importKey = "healthImportsCardio"
+    private static let skippedKindsKey = "healthSkippedCardioKinds"
+    private static let keptTimeKey = "healthKeptEternalTime"
 
     enum WriteAccess { case allowed, denied, notAsked }
 
@@ -235,6 +269,35 @@ final class HealthSync {
         async let h = latest(.height, unit: .meterUnit(with: .centi))
         async let x = recentExternalWorkouts(days: 14)
         (weight, height, externalWorkouts) = await (w, h, x)
+    }
+
+    // MARK: Cardio
+
+    /// Whether cardio the Watch records is added to Eternal as sessions.
+    var importsCardio: Bool = UserDefaults.standard.object(forKey: HealthSync.importKey) as? Bool ?? true {
+        didSet { UserDefaults.standard.set(importsCardio, forKey: Self.importKey) }
+    }
+
+    /// Kinds left out. Walks start out: the Watch records every dog walk, and
+    /// most people don't call that training. Turned on from Link Watch workouts.
+    var skippedCardioKinds: Set<String> = Set(UserDefaults.standard.stringArray(forKey: HealthSync.skippedKindsKey) ?? ["walking"]) {
+        didSet { UserDefaults.standard.set(Array(skippedCardioKinds), forKey: Self.skippedKindsKey) }
+    }
+
+    func wantsImport(_ w: ExternalWorkout) -> Bool {
+        guard importsCardio, let kind = w.cardioKind else { return false }
+        return !skippedCardioKinds.contains(kind)
+    }
+
+    /// Sessions whose own time the person chose to keep over the Watch's.
+    func keptEternalTime(_ sessionId: String) -> Bool {
+        (UserDefaults.standard.stringArray(forKey: Self.keptTimeKey) ?? []).contains(sessionId)
+    }
+
+    func keepEternalTime(_ sessionId: String) {
+        var kept = UserDefaults.standard.stringArray(forKey: Self.keptTimeKey) ?? []
+        kept.append(sessionId)
+        UserDefaults.standard.set(Array(kept.suffix(1000)), forKey: Self.keptTimeKey)
     }
 
     // MARK: Links
@@ -323,7 +386,17 @@ final class HealthSync {
                                source: w.sourceRevision.source.name, distanceMeters: distance.flatMap { $0 > 0 ? $0 : nil },
                                activeCalories: energy.flatMap { $0 > 0 ? $0 : nil },
                                avgHeartRate: heart?.averageQuantity()?.doubleValue(for: bpm),
-                               maxHeartRate: heart?.maximumQuantity()?.doubleValue(for: bpm))
+                               maxHeartRate: heart?.maximumQuantity()?.doubleValue(for: bpm),
+                               activeDuration: w.duration,
+                               indoor: (w.metadata?[HKMetadataKeyIndoorWorkout] as? Bool) ?? false)
+    }
+
+    /// One workout by its Health id, as linked sessions store it.
+    func workout(id: String) async -> ExternalWorkout? {
+        guard isEnabled, isAvailable, let uuid = UUID(uuidString: id) else { return nil }
+        let descriptor = HKSampleQueryDescriptor(predicates: [.workout(HKQuery.predicateForObject(with: uuid))],
+                                                 sortDescriptors: [], limit: 1)
+        return (try? await descriptor.result(for: store))?.first.flatMap(external)
     }
 
     // MARK: Profile offers

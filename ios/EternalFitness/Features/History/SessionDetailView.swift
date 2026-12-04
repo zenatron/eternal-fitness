@@ -10,6 +10,10 @@ struct SessionDetailView: View {
     @State private var editing = false
     @State private var confirmDelete = false
     @State private var pickingWatch = false
+    /// The linked Health workout, read from Health to compare times.
+    @State private var watch: ExternalWorkout?
+    @State private var applyingTime = false
+    @State private var keptTime = false
 
     var body: some View {
         Group {
@@ -74,6 +78,7 @@ struct SessionDetailView: View {
                         Figure(value: Format.volumeFigure(d.totalVolume), label: Format.unit(model.useMetric))
                     }
                     if d.healthWorkoutId != nil { watchLine(d) }
+                    if let notice = timeNotice(d) { notice }
                     if let notes = d.notes, !notes.isEmpty, !notes.hasPrefix("seed:") {
                         Text(notes).font(.body).foregroundStyle(Color(.label))
                     }
@@ -132,6 +137,69 @@ struct SessionDetailView: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// Seconds a set had, on the session's own clock. Under twenty means the
+    /// time can't be what happened, usually a workout logged afterwards.
+    private func secondsPerSet(_ d: SessionDetail) -> Double? {
+        guard d.totalSets >= 3, d.totalVolume > 0, let duration = d.duration else { return nil }
+        return duration / Double(d.totalSets)
+    }
+
+    /// Says when the session's time is implausible or the Watch timed it
+    /// differently, and offers the fix: the Watch's time when there is one,
+    /// otherwise the edit sheet.
+    private func timeNotice(_ d: SessionDetail) -> AnyView? {
+        let perSet = secondsPerSet(d)
+        let short = perSet.map { $0 < 20 } ?? false
+        let differs = watch.map { HealthLinker.timesDiffer(completedAt: d.completedAt, duration: d.duration, watch: $0) } ?? false
+        let mismatch = differs && !keptTime && !HealthSync.shared.keptEternalTime(d.id)
+        guard short || mismatch else { return nil }
+        let mins = { (s: Double) in Format.duration(seconds: s) }
+        let ours = "Eternal: finished \(d.completedAt?.formatted(date: .omitted, time: .shortened) ?? "—"), \(mins(d.duration ?? 0))"
+            + (short ? ", \(Int(perSet!.rounded())) s a set" : "")
+        return AnyView(
+            VStack(alignment: .leading, spacing: 8) {
+                Label(short ? "This time looks too short" : "The Watch timed this differently",
+                      systemImage: short ? "exclamationmark.triangle.fill" : "clock.badge.questionmark")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(short ? Theme.award : Color(.label))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(ours)
+                    if let w = watch {
+                        Text("Watch: \(w.start.formatted(date: .omitted, time: .shortened))–\(w.end.formatted(date: .omitted, time: .shortened)), \(mins(w.moving))")
+                    } else if short {
+                        Text("\(Format.count(d.totalSets, "set")) in that time is under 20 seconds each, so it was likely logged afterwards. Hours and the forge use this time.")
+                    }
+                }
+                .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+                HStack(spacing: 10) {
+                    if let w = watch {
+                        Button(applyingTime ? "Saving…" : "Use the Watch's time") { Task { await useWatchTime(d, w) } }
+                            .buttonStyle(.borderedProminent).disabled(applyingTime)
+                        if !short {
+                            Button("Keep Eternal's") { HealthSync.shared.keepEternalTime(d.id); keptTime = true }
+                                .buttonStyle(.bordered)
+                        }
+                    } else {
+                        Button("Edit time") { editing = true }.buttonStyle(.bordered)
+                    }
+                }
+                .controlSize(.small)
+            }
+            .padding(12)
+            .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 14, style: .continuous))
+        )
+    }
+
+    private func useWatchTime(_ d: SessionDetail, _ w: ExternalWorkout) async {
+        applyingTime = true
+        defer { applyingTime = false }
+        do {
+            try await HealthLinker(api: model.api).useWatchTime(sessionId: d.id, watch: w)
+            model.historyRevision += 1
+            await load()
+        } catch {}
+    }
+
     private func unlink() async {
         guard let d = detail else { return }
         do {
@@ -158,8 +226,10 @@ struct SessionDetailView: View {
 
     private func load() async {
         do {
-            detail = try await model.api.get("api/session/\(sessionId)")
+            let loaded: SessionDetail = try await model.api.get("api/session/\(sessionId)")
+            detail = loaded
             error = nil
+            watch = if let id = loaded.healthWorkoutId { await HealthSync.shared.workout(id: id) } else { nil }
         } catch { self.error = error }
     }
 
@@ -431,13 +501,30 @@ struct WatchWorkoutPicker: View {
     @State private var workouts: [ExternalWorkout]?
     @State private var linking: UUID?
     @State private var error: String?
+    /// Linked, and its times disagree with the session's: which to keep.
+    @State private var askTime: ExternalWorkout?
 
     private var finished: Date { detail.completedAt ?? .now }
 
     var body: some View {
         NavigationStack {
             List {
-                if let workouts {
+                if let w = askTime {
+                    Section {
+                        Button {
+                            Task { await chooseWatchTime(w) }
+                        } label: {
+                            choice("The Watch's", "\(w.start.formatted(date: .omitted, time: .shortened))–\(w.end.formatted(date: .omitted, time: .shortened)), \(Format.duration(seconds: w.moving))")
+                        }
+                        Button { finish(keep: true) } label: {
+                            choice("Eternal's", "Finished \(finished.formatted(date: .omitted, time: .shortened)), \(Format.duration(seconds: detail.duration ?? 0))")
+                        }
+                    } header: {
+                        Text("Linked. Which time should this session keep?")
+                    } footer: {
+                        Text("They differ. Hours, the forge and the session's place in History use the time it keeps.")
+                    }
+                } else if let workouts {
                     if workouts.isEmpty {
                         ContentUnavailableView("No workouts in Health that day", systemImage: "applewatch",
                                                description: Text("Workouts from the Watch or other apps on \(finished.formatted(.dateTime.weekday(.wide).month().day())) show here."))
@@ -498,6 +585,30 @@ struct WatchWorkoutPicker: View {
         workouts = found.sorted { abs($0.end.timeIntervalSince(finished)) < abs($1.end.timeIntervalSince(finished)) }
     }
 
+    private func choice(_ title: String, _ detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.body.weight(.semibold)).foregroundStyle(.primary)
+            Text(detail).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect)
+    }
+
+    private func chooseWatchTime(_ w: ExternalWorkout) async {
+        do {
+            try await HealthLinker(api: model.api).useWatchTime(sessionId: detail.id, watch: w)
+            model.historyRevision += 1
+            finish(keep: false)
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func finish(keep: Bool) {
+        guard askTime != nil else { return }
+        if keep { HealthSync.shared.keepEternalTime(detail.id) }
+        askTime = nil
+        Task { await onLinked(); dismiss() }
+    }
+
     private func link(_ w: ExternalWorkout) async {
         linking = w.id
         defer { linking = nil }
@@ -505,6 +616,10 @@ struct WatchWorkoutPicker: View {
             let outcome = try await HealthLinker(api: model.api).link([(detail.id, w)])
             if outcome.linked == 0 { error = "That workout is already linked to another session."; return }
             model.historyRevision += 1
+            if HealthLinker.timesDiffer(completedAt: detail.completedAt, duration: detail.duration, watch: w) {
+                askTime = w
+                return
+            }
             await onLinked()
             dismiss()
         } catch {
