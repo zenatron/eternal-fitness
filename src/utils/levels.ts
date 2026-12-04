@@ -1,4 +1,12 @@
-const XP_PER_LEVEL_BASE = 25;
+/*
+ * Level N starts at 50·(N−1)² XP, so level N to N+1 costs 100·N − 50.
+ *
+ * Against a typical session (100 XP + 10 a set, so ~250) at 3–4 a week:
+ * level 5 in the first week or two, 10 in about a month, 20 by month five,
+ * 30 in about a year, 50 after two to three years. Early levels come every
+ * couple of sessions; by level 30 each one is about three weeks of training.
+ */
+const XP_PER_LEVEL_BASE = 50;
 
 export function getLevel(points: number): number {
   if (points < 0) return 1;
@@ -40,24 +48,39 @@ export function getLevelProgress(points: number): {
   return { currentLevel, currentLevelXP, nextLevelXP, progressInLevel, percent };
 }
 
-const LEVEL_TITLES: Record<number, string> = {
-  1: 'Beginner',
-  5: 'Novice',
-  10: 'Trainee',
-  15: 'Athlete',
-  20: 'Elite',
-  25: 'Warrior',
-  30: 'Champion',
-  40: 'Master',
-  50: 'Grandmaster',
-  75: 'Legend',
-  100: 'Mythic',
-};
+/**
+ * Ranks are the colours a smith reads heat by. Before pyrometers, a smith
+ * judged temperature by the steel's glow: dull red, cherry, orange, yellow,
+ * white, and at welding heat the surface throws sparks. A rank is how hot
+ * you have made yourself; each band is longer than the last.
+ */
+export interface HeatTier {
+  key: 'black' | 'dull-red' | 'cherry' | 'orange' | 'yellow' | 'white' | 'welding';
+  name: string;
+  minLevel: number;
+  /** The approximate temperature that colour means, in °C. */
+  celsius: number;
+  /** The colour of steel at that heat. */
+  color: string;
+}
 
+export const HEAT_TIERS: readonly HeatTier[] = [
+  { key: 'black', name: 'Black Heat', minLevel: 1, celsius: 450, color: '#5A524D' },
+  { key: 'dull-red', name: 'Dull Red', minLevel: 5, celsius: 650, color: '#8E2A1B' },
+  { key: 'cherry', name: 'Cherry', minLevel: 10, celsius: 800, color: '#C8321F' },
+  { key: 'orange', name: 'Orange', minLevel: 20, celsius: 950, color: '#EC6A1C' },
+  { key: 'yellow', name: 'Yellow', minLevel: 30, celsius: 1100, color: '#F7B32B' },
+  { key: 'white', name: 'White', minLevel: 40, celsius: 1250, color: '#FFF0C4' },
+  { key: 'welding', name: 'Welding Heat', minLevel: 50, celsius: 1350, color: '#FFFFFF' },
+];
+
+export function getHeatTier(level: number): HeatTier {
+  let tier = HEAT_TIERS[0];
+  for (const t of HEAT_TIERS) if (level >= t.minLevel) tier = t;
+  return tier;
+}
+
+/** The rank's name: the heat this level has reached. */
 export function getLevelTitle(level: number): string {
-  const thresholds = Object.keys(LEVEL_TITLES).map(Number).sort((a, b) => b - a);
-  for (const threshold of thresholds) {
-    if (level >= threshold) return LEVEL_TITLES[threshold];
-  }
-  return 'Beginner';
+  return getHeatTier(level).name;
 }

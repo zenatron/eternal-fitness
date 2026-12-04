@@ -330,7 +330,7 @@ export async function POST(request: Request) {
     // Award workout XP
     let workoutXP = 100;
     try {
-      workoutXP = await awardWorkoutXP(userId, { newPRs: newPRs.length });
+      workoutXP = await awardWorkoutXP(userId, { newPRs: newPRs.length, completedSets: newSession.totalSets ?? 0 });
     } catch (xpError) {
       console.error('Error awarding workout XP:', xpError);
     }

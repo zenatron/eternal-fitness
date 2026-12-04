@@ -38,7 +38,7 @@ struct CrewView: View {
                                 .listRowBackground(Rectangle().fill(entry.isCurrentUser ? AnyShapeStyle(.tint.opacity(0.14)) : AnyShapeStyle(Theme.card)))
                         }
                     } footer: {
-                        Text("XP comes from finished workouts, records and achievements.")
+                        Text("XP comes from finished workouts, the sets in them, records and achievements.")
                     }
                 } else if let error {
                     LoadFailed(error: error, retry: load)
@@ -90,10 +90,11 @@ private struct CrewRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text((entry.name ?? "Someone") + (entry.isCurrentUser ? " (you)" : ""))
                     .font(.body.weight(.semibold))
-                Text("Level \(entry.level) · \(Format.count(entry.totalWorkouts, "workout"))")
+                Text(HeatTier.of(entry.level).name)
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
+            HeatBadge(level: entry.level, size: 38)
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(Format.compact(Double(entry.points)))
                     .font(.figure(.headline))

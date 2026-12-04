@@ -11,7 +11,7 @@ import {
   type UserAchievements,
   type AchievementCategory,
 } from '@/types/achievements';
-import { calculateWorkoutXP, XP_PER_WORKOUT, XP_PER_PR } from '@/lib/xp';
+import { calculateWorkoutXP, XP_PER_WORKOUT, XP_PER_PR, XP_PER_SET, MAX_XP_SETS, MAX_XP_PRS } from '@/lib/xp';
 
 const noAchievements = (unlocked: string[] = []): UserAchievements => ({
   unlockedAchievements: unlocked,
@@ -237,5 +237,20 @@ describe('calculateWorkoutXP', () => {
     for (const prs of [-100, -1, 0, 1, 5, 50]) {
       expect(calculateWorkoutXP({ newPRs: prs })).toBeGreaterThan(0);
     }
+  });
+
+  test('pays for completed sets, up to a cap', () => {
+    expect(calculateWorkoutXP({ newPRs: 0, completedSets: 15 })).toBe(XP_PER_WORKOUT + 15 * XP_PER_SET);
+    expect(calculateWorkoutXP({ newPRs: 0, completedSets: 200 })).toBe(XP_PER_WORKOUT + MAX_XP_SETS * XP_PER_SET);
+    expect(calculateWorkoutXP({ newPRs: 0, completedSets: -3 })).toBe(XP_PER_WORKOUT);
+  });
+
+  test('caps the records that count', () => {
+    expect(calculateWorkoutXP({ newPRs: 40 })).toBe(XP_PER_WORKOUT + MAX_XP_PRS * XP_PER_PR);
+  });
+
+  test('no achievement tier is worth more than a month of sessions', () => {
+    for (const pts of Object.values(TIER_POINTS)) expect(pts).toBeLessThanOrEqual(2500);
+    expect(TIER_POINTS.bronze).toBeLessThanOrEqual(XP_PER_WORKOUT);
   });
 });

@@ -392,7 +392,7 @@ export async function DELETE(
         await rebuildPersonalRecords(tx, userId);
 
         // Take back what completing it awarded, or delete-and-relog farms XP.
-        const xp = calculateWorkoutXP({ newPRs: Number(existing.personalRecords ?? 0) });
+        const xp = calculateWorkoutXP({ newPRs: Number(existing.personalRecords ?? 0), completedSets: Number(existing.totalSets ?? 0) });
         await tx
           .update(users)
           .set({ points: sql`GREATEST(0, ${users.points} - ${xp})` })

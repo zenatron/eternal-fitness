@@ -5,10 +5,11 @@ import {
   getXPForNextLevel,
   getLevelProgress,
   getLevelTitle,
+  HEAT_TIERS,
 } from '@/utils/levels';
 
 /**
- * Levelling is a quadratic curve: level N starts at (N-1)^2 * 25 points.
+ * Levelling is a quadratic curve: level N starts at (N-1)^2 * 50 points.
  * These are worth pinning because the curve is displayed on the profile and on
  * every victory screen, and because points only ever accumulate — a bug here
  * cannot self-correct.
@@ -22,12 +23,12 @@ describe('getLevel', () => {
   });
 
   test('crosses at the documented thresholds', () => {
-    // (N-1)^2 * 25
-    expect(getLevel(25)).toBe(2);
-    expect(getLevel(99)).toBe(2);
-    expect(getLevel(100)).toBe(3);
-    expect(getLevel(225)).toBe(4);
-    expect(getLevel(2500)).toBe(11);
+    // (N-1)^2 * 50
+    expect(getLevel(50)).toBe(2);
+    expect(getLevel(199)).toBe(2);
+    expect(getLevel(200)).toBe(3);
+    expect(getLevel(450)).toBe(4);
+    expect(getLevel(5000)).toBe(11);
   });
 
   test('never returns below 1, even for negative points', () => {
@@ -63,11 +64,11 @@ describe('getXFForLevel / getLevel round trip', () => {
 
 describe('getXPForNextLevel', () => {
   test('reports the points still needed, not the next threshold', () => {
-    // Level 2 starts at 25, so at 0 points you need 25 more.
-    expect(getXPForNextLevel(0)).toBe(25);
-    expect(getXPForNextLevel(24)).toBe(1);
-    // At exactly 25 you are level 2, and level 3 starts at 100.
-    expect(getXPForNextLevel(25)).toBe(75);
+    // Level 2 starts at 50, so at 0 points you need 50 more.
+    expect(getXPForNextLevel(0)).toBe(50);
+    expect(getXPForNextLevel(49)).toBe(1);
+    // At exactly 50 you are level 2, and level 3 starts at 200.
+    expect(getXPForNextLevel(50)).toBe(150);
   });
 
   test('is always positive', () => {
@@ -79,20 +80,20 @@ describe('getXPForNextLevel', () => {
 
 describe('getLevelProgress', () => {
   test('sits at 0% on a level boundary', () => {
-    const p = getLevelProgress(25);
+    const p = getLevelProgress(50);
     expect(p.currentLevel).toBe(2);
-    expect(p.currentLevelXP).toBe(25);
-    expect(p.nextLevelXP).toBe(100);
+    expect(p.currentLevelXP).toBe(50);
+    expect(p.nextLevelXP).toBe(200);
     expect(p.progressInLevel).toBe(0);
     expect(p.percent).toBe(0);
   });
 
   test('reports partial progress within a level', () => {
-    // Level 2 spans 25..100, so 62 is 37/75 through it.
-    const p = getLevelProgress(62);
+    // Level 2 spans 50..200, so 124 is 74/150 through it.
+    const p = getLevelProgress(124);
     expect(p.currentLevel).toBe(2);
-    expect(p.progressInLevel).toBe(37);
-    expect(p.percent).toBe(Math.round((37 / 75) * 100));
+    expect(p.progressInLevel).toBe(74);
+    expect(p.percent).toBe(Math.round((74 / 150) * 100));
   });
 
   test('percent stays within 0-100 across the range', () => {
@@ -114,23 +115,47 @@ describe('getLevelProgress', () => {
 });
 
 describe('getLevelTitle', () => {
-  test('picks the highest threshold at or below the level', () => {
-    expect(getLevelTitle(1)).toBe('Beginner');
-    expect(getLevelTitle(4)).toBe('Beginner');
-    expect(getLevelTitle(5)).toBe('Novice');
-    expect(getLevelTitle(14)).toBe('Trainee');
-    expect(getLevelTitle(100)).toBe('Mythic');
-    expect(getLevelTitle(999)).toBe('Mythic');
+  test('names the heat band each level falls in', () => {
+    expect(getLevelTitle(1)).toBe('Black Heat');
+    expect(getLevelTitle(4)).toBe('Black Heat');
+    expect(getLevelTitle(5)).toBe('Dull Red');
+    expect(getLevelTitle(19)).toBe('Cherry');
+    expect(getLevelTitle(20)).toBe('Orange');
+    expect(getLevelTitle(50)).toBe('Welding Heat');
+    expect(getLevelTitle(999)).toBe('Welding Heat');
   });
 
-  test('degrades to Beginner below the first threshold', () => {
-    expect(getLevelTitle(0)).toBe('Beginner');
-    expect(getLevelTitle(-5)).toBe('Beginner');
+  test('never falls below the first band', () => {
+    expect(getLevelTitle(0)).toBe('Black Heat');
+    expect(getLevelTitle(-5)).toBe('Black Heat');
   });
 
-  test('never returns empty', () => {
-    for (let level = 0; level <= 150; level++) {
-      expect(getLevelTitle(level).length).toBeGreaterThan(0);
+  test('bands get hotter and longer as they go', () => {
+    for (let i = 1; i < HEAT_TIERS.length; i++) {
+      expect(HEAT_TIERS[i].celsius).toBeGreaterThan(HEAT_TIERS[i - 1].celsius);
+      if (i > 1) {
+        const prev = HEAT_TIERS[i - 1].minLevel - HEAT_TIERS[i - 2].minLevel;
+        const cur = HEAT_TIERS[i].minLevel - HEAT_TIERS[i - 1].minLevel;
+        expect(cur).toBeGreaterThanOrEqual(prev);
+      }
     }
+  });
+});
+
+describe('pacing', () => {
+  // A steady lifter: 3.5 sessions a week of ~15 completed sets (250 XP each).
+  const perWeek = 3.5 * 250;
+  const weeksTo = (level: number) => getXPForLevel(level) / perWeek;
+
+  test('the first workout is a level, but not three', () => {
+    expect(getLevel(250)).toBe(3);
+    expect(getLevel(100)).toBe(2);
+  });
+
+  test('levels come quickly at first and slow down later', () => {
+    expect(weeksTo(10)).toBeLessThan(6);
+    expect(weeksTo(20)).toBeGreaterThan(16);
+    expect(weeksTo(30)).toBeGreaterThan(40);
+    expect(weeksTo(50)).toBeGreaterThan(104);
   });
 });

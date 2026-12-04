@@ -25,6 +25,17 @@ struct ProfileView: View {
                                 Text("Level \(level) · \(Levels.title(for: level))").font(.caption).foregroundStyle(.secondary)
                             }
                         }
+                        NavigationLink {
+                            RanksView(points: p.points)
+                        } label: {
+                            let level = Levels.level(for: p.points)
+                            HStack(spacing: 12) {
+                                HeatBadge(level: level, size: 34)
+                                Text("Ranks")
+                                Spacer()
+                                Text(HeatTier.of(level).name).foregroundStyle(.secondary)
+                            }
+                        }
                         Button("Edit profile") { editing = true }
                     }
                     Section {

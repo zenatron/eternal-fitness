@@ -274,20 +274,32 @@ struct TodayView: View {
     }
 
     private func levelCard(_ d: Dashboard) -> some View {
-        Card {
-            HStack(spacing: 14) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Level \(d.level)").font(.figure(.title2))
-                    Text(Levels.title(for: d.level)).font(.caption).foregroundStyle(.secondary)
+        let tier = HeatTier.of(d.level)
+        return NavigationLink {
+            RanksView(points: d.totalPoints)
+        } label: {
+            Card {
+                HStack(spacing: 14) {
+                    HeatBadge(level: d.level, size: 52)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Level \(d.level)").font(.figure(.title2)).foregroundStyle(.primary)
+                        Text(tier.name + " · " + tier.temperature(metric: model.useMetric))
+                            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    Spacer(minLength: 8)
+                    VStack(alignment: .trailing, spacing: 6) {
+                        EmberBar(value: Levels.progress(points: d.totalPoints), color: tier.barColor)
+                        Text("\(Levels.xp(forLevel: d.level + 1) - d.totalPoints) XP to level \(d.level + 1)")
+                            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    .frame(maxWidth: 150)
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                 }
-                VStack(alignment: .trailing, spacing: 6) {
-                    EmberBar(value: Levels.progress(points: d.totalPoints), color: model.accent.color)
-                    Text("\(Levels.xp(forLevel: d.level + 1) - d.totalPoints) XP to level \(d.level + 1)")
-                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                }
+                .accessibilityElement(children: .combine)
+                .accessibilityHint("Shows every rank")
             }
-            .accessibilityElement(children: .combine)
         }
+        .buttonStyle(.plain)
     }
 
     private func scheduledCard(_ sessions: [SessionSummary]) -> some View {

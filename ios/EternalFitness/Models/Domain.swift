@@ -7,7 +7,8 @@ import Foundation
 // MARK: utils/levels.ts
 
 enum Levels {
-    private static let base = 25.0
+    /// Level N starts at 50·(N−1)² XP: see utils/levels.ts for the pacing.
+    private static let base = 50.0
 
     static func level(for points: Int) -> Int {
         guard points >= 0 else { return 1 }
@@ -27,10 +28,58 @@ enum Levels {
         return min(1, max(0, Double(points - lo) / Double(hi - lo)))
     }
 
-    static func title(for level: Int) -> String {
-        let titles: [(Int, String)] = [(100, "Mythic"), (75, "Legend"), (50, "Grandmaster"), (40, "Master"), (30, "Champion"),
-                                       (25, "Warrior"), (20, "Elite"), (15, "Athlete"), (10, "Trainee"), (5, "Novice")]
-        return titles.first { level >= $0.0 }?.1 ?? "Beginner"
+    /// The rank's name: the heat this level has reached.
+    static func title(for level: Int) -> String { HeatTier.of(level).name }
+}
+
+/// Ranks are the colours a smith reads heat by (HEAT_TIERS in utils/levels.ts).
+/// Before pyrometers, steel's glow was the thermometer: dull red, cherry,
+/// orange, yellow, white, and at welding heat the surface throws sparks.
+enum HeatTier: Int, CaseIterable, Identifiable, Comparable {
+    case black, dullRed, cherry, orange, yellow, white, welding
+
+    var id: Int { rawValue }
+    static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
+
+    static func of(_ level: Int) -> HeatTier {
+        allCases.last { level >= $0.minLevel } ?? .black
+    }
+
+    var name: String {
+        switch self {
+        case .black: "Black Heat"; case .dullRed: "Dull Red"; case .cherry: "Cherry"; case .orange: "Orange"
+        case .yellow: "Yellow"; case .white: "White"; case .welding: "Welding Heat"
+        }
+    }
+
+    var minLevel: Int {
+        switch self {
+        case .black: 1; case .dullRed: 5; case .cherry: 10; case .orange: 20
+        case .yellow: 30; case .white: 40; case .welding: 50
+        }
+    }
+
+    /// The first level of the next rank, if there is one.
+    var nextLevel: Int? { HeatTier(rawValue: rawValue + 1)?.minLevel }
+
+    /// The approximate temperature that colour means.
+    var celsius: Int {
+        switch self {
+        case .black: 450; case .dullRed: 650; case .cherry: 800; case .orange: 950
+        case .yellow: 1100; case .white: 1250; case .welding: 1350
+        }
+    }
+
+    func temperature(metric: Bool) -> String {
+        metric ? "\(celsius)°C" : "\(Int((Double(celsius) * 9 / 5 + 32).rounded(.toNearestOrAwayFromZero) / 10) * 10)°F"
+    }
+
+    /// Where this rank sits on the Heat ramp, for metal drawn at its colour.
+    var heat: Double {
+        switch self {
+        case .black: 0.12; case .dullRed: 0.3; case .cherry: 0.48; case .orange: 0.68
+        case .yellow: 0.86; case .white: 0.96; case .welding: 1
+        }
     }
 }
 

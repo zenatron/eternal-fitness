@@ -189,6 +189,13 @@ export async function POST(request: NextRequest) {
           completionTime,
         );
         txNewPRs = prResult.newPRs;
+        // Stored so deleting the session takes back exactly what it earned.
+        if (txNewPRs.length > 0) {
+          await tx
+            .update(workoutSessions)
+            .set({ personalRecords: txNewPRs.length })
+            .where(eq(workoutSessions.id, createdSession.id));
+        }
       } catch (prError) {
         console.error('Error processing PRs for completed session:', prError);
       }
@@ -221,7 +228,7 @@ export async function POST(request: NextRequest) {
     // Award workout XP
     let workoutXP = 100;
     try {
-      workoutXP = await awardWorkoutXP(userId, { newPRs: newPRs.length });
+      workoutXP = await awardWorkoutXP(userId, { newPRs: newPRs.length, completedSets: session.totalSets ?? 0 });
     } catch (xpError) {
       console.error('Error awarding workout XP:', xpError);
     }
