@@ -178,6 +178,54 @@ describe('buildStrengthInsights', () => {
     expect(result.exercises[0].stalled).toBe(true);
   });
 
+  // The Records tab tracks heaviest weight and session volume as well as
+  // e1RM; a record in any of them is a new best, not a stall.
+  const stuckE1rm = (last: ReturnType<typeof set>[]) => [
+    session('2026-01-05', [{ exerciseKey: 'Bench Press', sets: [set(100, 5)] }]),
+    session('2026-01-12', [{ exerciseKey: 'Bench Press', sets: [set(110, 5)] }]),
+    session('2026-01-26', [{ exerciseKey: 'Bench Press', sets: [set(105, 5)] }]),
+    session('2026-02-02', [{ exerciseKey: 'Bench Press', sets: last }]),
+  ];
+
+  test('a heavier single is a new best, though its e1RM is lower', () => {
+    // 112 × 1 is under 110 × 5 as an e1RM, but it is the heaviest bench yet.
+    const result = buildStrengthInsights(stuckE1rm([set(112, 1)]), { from: '2026-01-01', today: '2026-02-03' });
+    expect(result.exercises[0].lastBestDay).toBe('2026-02-02');
+    expect(result.exercises[0].stalled).toBe(false);
+  });
+
+  test('a bigger session is a new best, though no set was heavier', () => {
+    const result = buildStrengthInsights(stuckE1rm([set(100, 5), set(100, 5)]), { from: '2026-01-01', today: '2026-02-03' });
+    expect(result.exercises[0].stalled).toBe(false);
+  });
+
+  test('high-rep sets count toward volume bests', () => {
+    // 15 reps is past the e1RM estimate's range, but it is still 1,500 lb moved.
+    const result = buildStrengthInsights(stuckE1rm([set(105, 5), set(100, 15)]), { from: '2026-01-01', today: '2026-02-03' });
+    expect(result.exercises[0].stalled).toBe(false);
+  });
+
+  test('matching a best is not a new one', () => {
+    const result = buildStrengthInsights(stuckE1rm([set(110, 5)]), { from: '2026-01-01', today: '2026-02-03' });
+    expect(result.exercises[0].lastBestDay).toBe('2026-01-12');
+    expect(result.exercises[0].stalled).toBe(true);
+  });
+
+  test('sets in the last seven days count in full the day they are logged', () => {
+    const result = buildStrengthInsights(
+      [
+        session('2026-01-20', [{ exerciseKey: 'Bench Press', sets: [set(100, 5)] }]),
+        session('2026-01-28', [{ exerciseKey: 'Bench Press', sets: [set(100, 5), set(100, 5)] }]),
+        session('2026-02-03', [{ exerciseKey: 'Bench Press', sets: [set(100, 5), set(100, 5), set(100, 5)] }]),
+      ],
+      { from: '2026-01-01', today: '2026-02-03' }
+    );
+    const chest = result.regions.find((r) => r.region === 'chest')!;
+    const perSet = chest.weeklySets.find((w) => w.week === '2026-01-18')!.value!;
+    // 01-28 and 02-03 are within seven days of 02-03; 01-20 is not.
+    expect(chest.lastSevenDaysSets).toBeCloseTo(perSet * 5, 1);
+  });
+
   test('a lift that was simply dropped is not "stalled"', () => {
     const result = buildStrengthInsights(benchWeeks, { from: '2026-01-01', today: '2026-03-31' });
     expect(result.exercises[0].stalled).toBe(false);

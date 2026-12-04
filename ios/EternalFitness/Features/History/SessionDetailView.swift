@@ -199,6 +199,7 @@ struct PerformanceEditor: View {
     @Environment(AppModel.self) private var model
     let exercises: [(id: String, name: String)]
     @Binding var performance: [String: ExercisePerformance]
+    @FocusState private var focus: Bool
 
     var body: some View {
         ForEach(exercises, id: \.id) { ex in
@@ -206,7 +207,7 @@ struct PerformanceEditor: View {
                 let cardio = model.exercise(perf.exerciseKey)?.isCardio ?? false
                 Section {
                     ForEach(perf.sets.indices, id: \.self) { i in
-                        CompactSetEditor(set: binding(ex.id, i), index: i, cardio: cardio, metric: model.useMetric)
+                        CompactSetEditor(set: binding(ex.id, i), index: i, cardio: cardio, metric: model.useMetric, focus: $focus)
                             // The fields are boxes already; a hairline under half of each row only adds noise.
                             .listRowSeparator(.hidden)
                     }
@@ -220,6 +221,12 @@ struct PerformanceEditor: View {
                 }
             }
         }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { focus = false }
+            }
+        }
     }
 
     private func binding(_ id: String, _ i: Int) -> Binding<PerformedSet> {
@@ -231,39 +238,37 @@ struct PerformanceEditor: View {
     }
 }
 
+/// One logged set: done or not, then the same −/+ cells as the workout
+/// editor, so a number can be nudged, typed or spun on a wheel.
 struct CompactSetEditor: View {
     @Binding var set: PerformedSet
     let index: Int
     let cardio: Bool
     let metric: Bool
+    var focus: FocusState<Bool>.Binding
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Button { set.completed.toggle(); set.skipped = false } label: {
                 Image(systemName: set.completed ? "checkmark.circle.fill" : "circle").font(.title2)
                     .foregroundStyle(set.completed ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                    .frame(minWidth: 28, minHeight: 44)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(set.completed ? "Set \(index + 1) done" : "Set \(index + 1) not done")
             if cardio {
-                numberField("Minutes", value: Binding(get: { (set.actualDuration ?? 0) / 60 }, set: { set.actualDuration = $0 * 60 }))
-                Text("min").foregroundStyle(.secondary)
+                NumberCell(value: Binding(get: { (set.actualDuration ?? 0) / 60 }, set: { set.actualDuration = max(0, $0) * 60 }),
+                           placeholder: "0", decimals: false, label: "Minutes, set \(index + 1)",
+                           step: 1, fine: 1, range: 0...300, focus: focus)
             } else {
-                numberField(Format.unit(metric), value: Binding(get: { set.actualWeight ?? 0 }, set: { set.actualWeight = $0 }))
-                Text("×").foregroundStyle(.secondary)
-                numberField("Reps", value: Binding(get: { Double(set.actualReps ?? 0) }, set: { set.actualReps = Int($0) }))
+                NumberCell(value: Binding(get: { set.actualWeight ?? 0 }, set: { set.actualWeight = max(0, $0) }),
+                           placeholder: "—", decimals: true, label: "Weight, set \(index + 1)",
+                           step: metric ? 2.5 : 5, fine: metric ? 1.25 : 2.5, range: 0...(metric ? 500 : 1100), focus: focus)
+                NumberCell(value: Binding(get: { Double(set.actualReps ?? 0) }, set: { set.actualReps = max(0, Int($0)) }),
+                           placeholder: "0", decimals: false, label: "Reps, set \(index + 1)",
+                           step: 1, fine: 1, range: 0...100, focus: focus)
             }
         }
-        .monospacedDigit()
-    }
-
-    private func numberField(_ label: String, value: Binding<Double>) -> some View {
-        TextField(label, value: value, format: .number.precision(.fractionLength(0...2)))
-            .keyboardType(.decimalPad)
-            .multilineTextAlignment(.center)
-            .padding(.vertical, 8)
-            .background(Theme.cardRaised, in: .rect(cornerRadius: 10, style: .continuous))
-            .accessibilityLabel("\(label), set \(index + 1)")
     }
 }
 
@@ -334,12 +339,24 @@ struct LogWorkoutView: View {
         var perf = performance
         for ex in template.exercises { if let p = perf[ex.id] { perf[ex.id]?.totalVolume = Volume.sets(p.sets, perSide: ex.perSide) } }
         do {
-            try await model.api.sendIgnoringResult("POST", "api/session/log",
+            // The server awards XP and checks records for a logged workout just
+            // as for a live one. This used to discard its answer, so neither
+            // was ever shown and it looked as if nothing had been earned.
+            let result: CompletionResult = try await model.api.send("POST", "api/session/log",
                 body: Payload(templateId: template.id, completedAt: date, duration: minutes * 60, notes: notes.isEmpty ? nil : notes, performance: perf),
                 headers: ["Idempotency-Key": "log:\(template.id):\(Int(date.timeIntervalSince1970))"])
+            let done = template.exercises.map { ($0.exerciseKey, perf[$0.id]?.sets.filter(\.isDone).count ?? 0) }
+            model.lastSessionHeat = model.sessionHeat(done)
+            model.pointsBefore = model.profile?.points
+            model.lastSessionTotals = (Double(minutes * 60), done.reduce(0) { $0 + $1.1 },
+                                       template.exercises.reduce(0) { $0 + (perf[$1.id]?.totalVolume ?? 0) })
             model.historyRevision += 1
-            await model.loadRecovery()
             dismiss()
+            await model.loadRecovery()
+            await model.loadProfile()
+            // After this sheet has gone: the results sheet hangs off the root view.
+            try? await Task.sleep(for: .milliseconds(450))
+            model.workout.lastResult = result
         } catch { self.error = error.localizedDescription }
     }
 }

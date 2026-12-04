@@ -10,8 +10,15 @@ import UIKit
 /// progress. Heat (see `Heat`) is a separate, fixed ramp: it is a status,
 /// and a status that changed hue with the accent would stop meaning anything.
 enum Theme {
-    static func adaptive(light: UInt32, dark: UInt32) -> Color {
-        Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark) : UIColor(hex: light) })
+    /// A colour per appearance. UIKit resolves the provider on whatever thread
+    /// is rendering, and SwiftUI renders animations off the main thread, so the
+    /// provider must not be main-actor isolated (this target's default): it was,
+    /// and switching body-map muscles mid-crossfade trapped the app.
+    nonisolated static func adaptive(light: UInt32, dark: UInt32) -> Color {
+        let lightColor = UIColor(hex: light), darkColor = UIColor(hex: dark)
+        return Color(uiColor: UIColor { @Sendable traits in
+            traits.userInterfaceStyle == .dark ? darkColor : lightColor
+        })
     }
 
     static let background = adaptive(light: 0xF5F3EF, dark: 0x0C0B0A)
@@ -76,7 +83,7 @@ extension Font {
 }
 
 extension UIColor {
-    convenience init(hex: UInt32, alpha: CGFloat = 1) {
+    nonisolated convenience init(hex: UInt32, alpha: CGFloat = 1) {
         self.init(red: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
     }
 }

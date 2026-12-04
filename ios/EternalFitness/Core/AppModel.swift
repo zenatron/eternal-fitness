@@ -18,6 +18,9 @@ final class AppModel {
     var lastSessionHeat: [BodyRegion: RegionRecovery] = [:]
     /// What the finished workout added up to, read before finishing clears it.
     var lastSessionTotals: (seconds: Double, sets: Int, volume: Double)?
+    /// XP before the workout was saved, so the results screen can fill the
+    /// level bar from where it was rather than from zero.
+    var pointsBefore: Int?
     private(set) var libraryByKey: [String: LibraryExercise] = [:]
     var recovery: [BodyRegion: RegionRecovery] = [:]
     var accent: AccentTheme = .forge
@@ -156,5 +159,24 @@ extension WorkoutController {
         Storage.remove(Storage.activeFile)
         Storage.remove(Storage.dirtyFile)
         Storage.remove(Storage.pendingFile)
+    }
+}
+
+extension AppModel {
+    /// One session's load on the body: done sets weighted by how much each lift
+    /// works each region, scaled so the hardest-worked muscle reads as just
+    /// worked. Drawn on the results sheet after a live or a logged workout.
+    func sessionHeat(_ done: [(exerciseKey: String, sets: Int)]) -> [BodyRegion: RegionRecovery] {
+        var load: [BodyRegion: Double] = [:]
+        for (key, sets) in done where sets > 0 {
+            guard let lib = exercise(key) else { continue }
+            for (region, weight) in lib.regions {
+                if let r = BodyRegion(rawValue: region) { load[r, default: 0] += weight * Double(sets) }
+            }
+        }
+        guard let peak = load.values.max(), peak > 0 else { return [:] }
+        return Dictionary(uniqueKeysWithValues: load.map { region, l in
+            (region, RegionRecovery(region: region, freshness: 1 - 0.95 * (l / peak), hoursSinceTrained: 0))
+        })
     }
 }

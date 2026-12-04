@@ -40,6 +40,10 @@ export interface StrengthPoint {
   e1rm: number;
   weight: number;
   reps: number;
+  /** Heaviest completed set that session, at any rep count. */
+  topWeight?: number;
+  /** Weight × reps over the session's completed sets. */
+  volume?: number;
 }
 
 export type TrendStatus = 'up' | 'flat' | 'down' | 'new';
@@ -64,12 +68,22 @@ export interface ExerciseTrend {
   status: TrendStatus;
   sessions: number;
   lastDay: DayKey;
-  /** Days from the best session to `today`; set by buildStrengthInsights. */
+  /**
+   * The last session that set a new best of any kind the records track:
+   * estimated 1RM, heaviest weight or session volume. Set by
+   * buildStrengthInsights.
+   */
+  lastBestDay?: DayKey;
+  /** Days from `lastBestDay` to `today`; set by buildStrengthInsights. */
   daysSinceBest?: number;
   /**
    * Still being trained, but no new best for STALL_DAYS. A lift that is
    * "up 5%" over six months can still have been stuck for the last two, and
    * that is the part worth acting on.
+   *
+   * Any kind of best counts. Judged on e1RM alone, a heavier single or a
+   * bigger session earned a record on the Records tab while the same lift
+   * stayed "stalled" on this one.
    */
   stalled?: boolean;
 }
@@ -93,6 +107,13 @@ export interface RegionTrend {
   weeklySets: WeekValue[];
   /** Mean effective sets per week over the last four weeks. */
   recentSetsPerWeek: number;
+  /**
+   * Effective sets in the last seven days, today included. Unlike the
+   * four-week mean it moves by the full amount the moment a workout is
+   * logged, and it does not drop to a fraction every Sunday when a new,
+   * empty calendar week begins.
+   */
+  lastSevenDaysSets: number;
 }
 
 export interface StrengthInsights {
@@ -218,15 +239,20 @@ export function buildStrengthInsights(
 
   // ── Per exercise: the best set of each session ──
   const byExercise = new Map<string, StrengthPoint[]>();
+  const lastSeven = Object.fromEntries(BODY_REGIONS.map((r) => [r, 0])) as Record<BodyRegion, number>;
   const weeklyLoad = weeks.map(() => Object.fromEntries(BODY_REGIONS.map((r) => [r, 0])) as Record<BodyRegion, number>);
 
   for (const session of ordered) {
     const wi = weekIndex.get(startOfWeek(session.day));
 
     // Region load for the volume view. Computed per session, summed per week.
-    if (wi !== undefined) {
+    const age = daysBetween(session.day, today);
+    if (wi !== undefined || (age >= 0 && age < 7)) {
       const load = computeRegionLoad(session.exercises);
-      for (const r of BODY_REGIONS) weeklyLoad[wi][r] += load[r];
+      for (const r of BODY_REGIONS) {
+        if (wi !== undefined) weeklyLoad[wi][r] += load[r];
+        if (age >= 0 && age < 7) lastSeven[r] += load[r];
+      }
     }
 
     for (const ex of session.exercises) {
@@ -234,9 +260,11 @@ export function buildStrengthInsights(
       if (!key) continue;
       const best = bestOneRepMax(ex.sets ?? []);
       if (!best) continue;
+      const { topWeight, volume } = workDone(ex.sets ?? []);
       const list = byExercise.get(key) ?? [];
       // Two entries of one lift in a session (a top set and back-off work
-      // logged separately) are one data point: the better of the two.
+      // logged separately) are one data point: the better of the two, and
+      // the work of both.
       const sameDay = list.find((p) => p.day === session.day);
       if (sameDay) {
         if (best.oneRepMax > sameDay.e1rm) {
@@ -244,8 +272,10 @@ export function buildStrengthInsights(
           sameDay.weight = best.weight;
           sameDay.reps = best.reps;
         }
+        sameDay.topWeight = Math.max(sameDay.topWeight ?? 0, topWeight);
+        sameDay.volume = (sameDay.volume ?? 0) + volume;
       } else {
-        list.push({ day: session.day, e1rm: best.oneRepMax, weight: best.weight, reps: best.reps });
+        list.push({ day: session.day, e1rm: best.oneRepMax, weight: best.weight, reps: best.reps, topWeight, volume });
       }
       byExercise.set(key, list);
     }
@@ -255,11 +285,17 @@ export function buildStrengthInsights(
     .map(([key, points]) => exerciseTrend(key, points))
     .filter((t): t is ExerciseTrend => t !== null)
     .map((t) => {
-      const daysSinceBest = daysBetween(t.bestDay, today);
+      const lastBestDay = lastNewBest(t.points);
+      const daysSinceBest = daysBetween(lastBestDay, today);
       // Trained at least twice since the best, so this is a lift being worked
       // on and not moving — not one that was simply dropped.
-      const sinceBest = t.points.filter((p) => p.day > t.bestDay).length;
-      return { ...t, daysSinceBest, stalled: t.status !== 'new' && daysSinceBest >= STALL_DAYS && sinceBest >= 2 };
+      const sinceBest = t.points.filter((p) => p.day > lastBestDay).length;
+      return {
+        ...t,
+        lastBestDay,
+        daysSinceBest,
+        stalled: t.status !== 'new' && daysSinceBest >= STALL_DAYS && sinceBest >= 2,
+      };
     })
     .sort((a, b) => b.sessions - a.sessions || a.name.localeCompare(b.name));
 
@@ -308,12 +344,47 @@ export function buildStrengthInsights(
       exercises: contributors.map((c) => c.name),
       weeklySets,
       recentSetsPerWeek: round1(recent.reduce((t, w) => t + (w.value ?? 0), 0) / Math.max(1, recent.length)),
+      lastSevenDaysSets: round1(lastSeven[region]),
     });
   }
 
   regions.sort((a, b) => (b.change ?? -Infinity) - (a.change ?? -Infinity) || b.recentSetsPerWeek - a.recentSetsPerWeek);
 
   return { weeks, exercises, regions };
+}
+
+/** Heaviest completed set and total weight × reps, at any rep count. */
+function workDone(sets: readonly SetLike[]): { topWeight: number; volume: number } {
+  let topWeight = 0;
+  let volume = 0;
+  for (const s of sets) {
+    if (!s.completed || s.skipped) continue;
+    const w = s.actualWeight ?? 0;
+    const r = s.actualReps ?? 0;
+    if (w > topWeight) topWeight = w;
+    if (w > 0 && r > 0) volume += w * r;
+  }
+  return { topWeight, volume };
+}
+
+/**
+ * The last day, oldest first, on which any measure beat everything before it
+ * in the window. Equalling a best does not count: matching last week's top set
+ * is holding steady, not progress.
+ */
+function lastNewBest(points: readonly StrengthPoint[]): DayKey {
+  let e1rm = -Infinity;
+  let weight = -Infinity;
+  let volume = -Infinity;
+  let day = points[0].day;
+  for (const p of points) {
+    const beat = p.e1rm > e1rm || (p.topWeight ?? 0) > weight || (p.volume ?? 0) > volume;
+    if (beat) day = p.day;
+    e1rm = Math.max(e1rm, p.e1rm);
+    weight = Math.max(weight, p.topWeight ?? 0);
+    volume = Math.max(volume, p.volume ?? 0);
+  }
+  return day;
 }
 
 function round1(n: number): number {

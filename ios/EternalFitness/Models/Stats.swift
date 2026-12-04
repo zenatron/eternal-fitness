@@ -121,6 +121,9 @@ nonisolated struct StrengthInsights: Decodable, Sendable {
         var exercises: [String]
         var weeklySets: [WeekValue]
         var recentSetsPerWeek: Double
+        /// Older servers send only the four-week mean.
+        var lastSevenDaysSets: Double?
+        var setsThisWeek: Double { lastSevenDaysSets ?? recentSetsPerWeek }
         var id: String { region }
     }
     var period: String

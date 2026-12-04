@@ -240,10 +240,10 @@ private struct MusclesSection: View {
             if let insights {
                 Card {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Hard sets per week").font(.headline)
-                        Text("Averaged over the last four weeks. The shaded band is the commonly cited 10–20 sets for growth.")
+                        Text("Hard sets, last 7 days").font(.headline)
+                        Text("Counts a workout the moment it's logged. The shaded band is the commonly cited 10–20 sets a week for growth.")
                             .font(.footnote).foregroundStyle(.secondary)
-                        SetsPerWeekBars(regions: insights.regions.sorted { $0.recentSetsPerWeek > $1.recentSetsPerWeek },
+                        SetsPerWeekBars(regions: insights.regions.sorted { $0.setsThisWeek > $1.setsThisWeek },
                                         color: model.accent.color)
                     }
                 }
@@ -348,7 +348,7 @@ private struct SetsPerWeekBars: View {
     let color: Color
 
     var body: some View {
-        let scale = max(22, (regions.map(\.recentSetsPerWeek).max() ?? 0) * 1.1)
+        let scale = max(22, (regions.map(\.setsThisWeek).max() ?? 0) * 1.1)
         VStack(spacing: 0) {
             ForEach(regions) { r in
                 HStack(spacing: 10) {
@@ -363,18 +363,18 @@ private struct SetsPerWeekBars: View {
                                 .frame(width: w * 10 / scale)
                                 .offset(x: w * 10 / scale)
                             Capsule().fill(color)
-                                .frame(width: max(3, w * min(r.recentSetsPerWeek, scale) / scale), height: 10)
+                                .frame(width: max(3, w * min(r.setsThisWeek, scale) / scale), height: 10)
                         }
                         .frame(maxHeight: .infinity, alignment: .leading)
                     }
-                    Text(Format.number(r.recentSetsPerWeek))
+                    Text(Format.number(r.setsThisWeek))
                         .font(.caption).monospacedDigit()
                         .foregroundStyle(.secondary)
                         .frame(width: 30, alignment: .trailing)
                 }
                 .frame(height: 28)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(r.label), \(Format.number(r.recentSetsPerWeek)) hard sets a week")
+                .accessibilityLabel("\(r.label), \(Format.number(r.setsThisWeek)) hard sets in the last seven days")
             }
             // The band's edges, under the last row.
             HStack(spacing: 10) {
