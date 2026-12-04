@@ -32,6 +32,7 @@
 		807AAAE6DAB60FC975F91D10 /* ResponseCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBBAB6489680CBF2E3C10E1F /* ResponseCache.swift */; };
 		82ABE8CD385C8784E2CB26E9 /* APIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8D7CEFB8CFEFDA490EE6120 /* APIClient.swift */; };
 		83543C3AFCAE26BF0ACBD392 /* EternalFitnessApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9230B3B5D5935236ECD31971 /* EternalFitnessApp.swift */; };
+		8F1FAFEF2B6FD781095BB5F4 /* BadgeArt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B131749376F5A6DE67BA5D8 /* BadgeArt.swift */; };
 		94D9F3060224E83CD221F6A5 /* CrewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E6078993FDB01E819889796 /* CrewView.swift */; };
 		98E460D588AED8E01C64962D /* BodyMapPaths.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F0FDE3D18B3E94B83F27C47 /* BodyMapPaths.swift */; };
 		9A92B8F49C4750F9BF0FA735 /* SessionDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2B455CCF95B3A96F0C8BD86 /* SessionDetailView.swift */; };
@@ -101,6 +102,7 @@
 		8FF09FE6EDF0C73FC0E9B871 /* Domain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Domain.swift; sourceTree = "<group>"; };
 		905C562DB7EE36851A509ED9 /* TemplateEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TemplateEditor.swift; sourceTree = "<group>"; };
 		9230B3B5D5935236ECD31971 /* EternalFitnessApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EternalFitnessApp.swift; sourceTree = "<group>"; };
+		9B131749376F5A6DE67BA5D8 /* BadgeArt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BadgeArt.swift; sourceTree = "<group>"; };
 		9E586AAB195AFD567CE56E54 /* SetEditSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetEditSheet.swift; sourceTree = "<group>"; };
 		9F0FDE3D18B3E94B83F27C47 /* BodyMapPaths.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BodyMapPaths.swift; sourceTree = "<group>"; };
 		A2B455CCF95B3A96F0C8BD86 /* SessionDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionDetailView.swift; sourceTree = "<group>"; };
@@ -142,6 +144,7 @@
 		2955A87649AF4F3F24074F69 /* Design */ = {
 			isa = PBXGroup;
 			children = (
+				9B131749376F5A6DE67BA5D8 /* BadgeArt.swift */,
 				AB261179E4587F0969C0019B /* MetalBadge.swift */,
 				231E0D020C2531386FFA273A /* Theme.swift */,
 			);
@@ -422,6 +425,7 @@
 				82ABE8CD385C8784E2CB26E9 /* APIClient.swift in Sources */,
 				7684C84DC7BF682A0E7C9D30 /* ActiveWorkoutView.swift in Sources */,
 				E5B1FB5640B054113857B59B /* AppModel.swift in Sources */,
+				8F1FAFEF2B6FD781095BB5F4 /* BadgeArt.swift in Sources */,
 				6E4557008DBFDFB8D49C75A5 /* BodyHeatMap.swift in Sources */,
 				98E460D588AED8E01C64962D /* BodyMapPaths.swift in Sources */,
 				94D9F3060224E83CD221F6A5 /* CrewView.swift in Sources */,
@@ -504,7 +508,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = 9SQM8226ZH;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -591,7 +595,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = 9SQM8226ZH;
 				ENABLE_NS_ASSERTIONS = NO;

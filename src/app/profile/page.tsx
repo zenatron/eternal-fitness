@@ -27,6 +27,7 @@ import { PersonalRecords } from '@/components/ui/profile/PersonalRecords';
 import { TopExercises } from '@/components/ui/profile/TopExercises';
 import { Achievements } from '@/components/ui/profile/Achievements';
 import { getLevelTitle, getLevelProgress } from '@/utils/levels';
+import RankBadge from '@/components/ui/RankBadge';
 
 import dynamic from 'next/dynamic';
 
@@ -204,9 +205,7 @@ function ProfileContent() {
         <div className="mb-8 grid grid-cols-1 gap-3 md:grid-cols-2">
           <div className="forge-card p-4">
             <div className="flex items-center gap-3">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-accent-500 font-display text-lg font-semibold text-white tabular">
-                {level.currentLevel}
-              </span>
+              <RankBadge level={level.currentLevel} size={52} />
               <div className="min-w-0 flex-1">
                 <p className="font-semibold text-surface-50 dark:text-white">{getLevelTitle(level.currentLevel)}</p>
                 <p className="text-xs text-surface-500 dark:text-surface-600 tabular">

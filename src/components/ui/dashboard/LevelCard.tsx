@@ -2,6 +2,7 @@
 
 import { getLevelProgress, getLevelTitle } from '@/utils/levels';
 import { DashboardCard } from './DashboardCard';
+import RankBadge from '../RankBadge';
 
 interface LevelCardProps {
   totalPoints: number;
@@ -15,9 +16,7 @@ export default function LevelCard({ totalPoints }: LevelCardProps) {
   return (
     <DashboardCard title="Level" action={{ href: '/leaderboard', label: 'Leaderboard' }} className="h-full">
       <div className="flex items-center gap-3">
-        <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-accent-500 font-display text-xl font-semibold text-white tabular">
-          {progress.currentLevel}
-        </span>
+        <RankBadge level={progress.currentLevel} size={56} />
         <div className="min-w-0">
           <p className="font-semibold text-surface-50 dark:text-white">{title}</p>
           <p className="text-xs text-surface-500 dark:text-surface-600 tabular">
