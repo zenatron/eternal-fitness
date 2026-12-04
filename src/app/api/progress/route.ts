@@ -105,6 +105,7 @@ export async function GET(request: Request) {
       totalVolume: workoutSessions.totalVolume,
       totalSets: workoutSessions.totalSets,
       totalExercises: workoutSessions.totalExercises,
+      activeCalories: workoutSessions.activeCalories,
       performance: performanceColumn,
       templateName: workoutTemplates.name,
       snapshotName: snapshotNameSql,
@@ -151,13 +152,14 @@ export async function GET(request: Request) {
 
     // Helper: aggregate array of sessions
     const aggregateStats = (s: typeof sessions) => {
-      let volume = 0, hours = 0, distance = 0, totalSets = 0, totalExercises = 0;
+      let volume = 0, hours = 0, distance = 0, totalSets = 0, totalExercises = 0, calories = 0, measured = 0;
       for (const sess of s) {
         volume += sess.totalVolume || 0;
         hours += (sess.duration || 0) / 3600;
         distance += extractDistance(sess.performance);
         totalSets += sess.totalSets || 0;
         totalExercises += sess.totalExercises || 0;
+        if (sess.activeCalories != null) { calories += sess.activeCalories; measured++; }
       }
       return {
         workouts: s.length,
@@ -166,6 +168,9 @@ export async function GET(request: Request) {
         distance: Math.round(distance * 100) / 100,
         sets: totalSets,
         exercises: totalExercises,
+        calories: Math.round(calories),
+        /** Sessions with a linked Health workout; calories cover only these. */
+        measured,
       };
     };
 
@@ -278,6 +283,7 @@ export async function GET(request: Request) {
         hours: calcChange(current.hours, previous.hours),
         distance: calcChange(current.distance, previous.distance),
         sets: calcChange(current.sets, previous.sets),
+        calories: { ...calcChange(current.calories, previous.calories), measured: current.measured },
       },
       frequency,
       topExercises,

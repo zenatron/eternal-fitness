@@ -11,6 +11,8 @@ nonisolated struct Dashboard: Decodable, Sendable {
         var volumeLabel: String?
         /// The raw figure; older servers send only the label.
         var volume: Double?
+        /// From a linked Watch workout.
+        var activeCalories: Double?
     }
     struct WeightProgress: Decodable, Sendable {
         var current: Double
@@ -70,7 +72,10 @@ nonisolated struct ProgressReport: Decodable, Sendable {
         var hours: Metric
         var distance: Metric
         var sets: Metric
+        /// Active calories from linked Watch workouts; nil on older servers.
+        var calories: Calories?
     }
+    struct Calories: Decodable, Sendable { var value: Double; var change: Double; var isNew: Bool; var measured: Int }
     struct Bucket: Decodable, Hashable, Identifiable, Sendable {
         var date: String
         var workouts: Int
@@ -113,9 +118,17 @@ nonisolated struct StrengthInsights: Decodable, Sendable {
         var status: String
         var sessions: Int
         var lastDay: String
+        var lastBestDay: String?
         var daysSinceBest: Int?
         var stalled: Bool?
         var id: String { key }
+        /// Sessions logged after the last new best.
+        var sessionsSinceBest: Int {
+            guard let lastBestDay else { return 0 }
+            return points.filter { $0.day > lastBestDay }.count
+        }
+        /// A new best of any kind in the last week, on a lift with a history.
+        var bestThisWeek: Bool { status != "new" && (daysSinceBest ?? .max) < 7 }
     }
     struct WeekValue: Decodable, Hashable, Sendable { var week: String; var value: Double? }
     struct RegionTrend: Decodable, Hashable, Identifiable, Sendable {
@@ -144,6 +157,9 @@ nonisolated struct RecordList: Decodable, Sendable {
         var type: String
         var value: Double
         var achievedAt: Date?
+        var reps: Int?
+        var weight: Double?
+        var sessionId: String?
         var id: String { "\(exerciseKey)|\(type)" }
     }
     var records: [Record]

@@ -108,13 +108,17 @@ nonisolated extension HealthWorkoutDraft.DistanceKind {
 }
 
 /// A workout another app (usually the Watch) logged, shown read-only.
-struct ExternalWorkout: Identifiable, Hashable {
+nonisolated struct ExternalWorkout: Identifiable, Hashable, Sendable {
     let id: UUID
     let activity: HKWorkoutActivityType
     let start: Date
     let end: Date
     let source: String
     let distanceMeters: Double?
+    /// What the Watch measured, when it did.
+    var activeCalories: Double? = nil
+    var avgHeartRate: Double? = nil
+    var maxHeartRate: Double? = nil
 
     var title: String { activity.displayName }
     var duration: TimeInterval { end.timeIntervalSince(start) }
@@ -127,6 +131,12 @@ struct HealthReading: Equatable {
 }
 
 /// Two-way Apple Health sync.
+///
+/// - Links: when the Watch recorded the same training as an Eternal session
+///   (see HealthLinker), the two are linked. The session gets the Watch's
+///   calories and heart rate, Eternal writes nothing of its own to Health for
+///   it (and deletes anything it already wrote), and the Watch workout stops
+///   showing as a separate one in Eternal. Each counts once on each side.
 ///
 /// - Writes: each finished workout becomes one `HKWorkout`, keyed by the
 ///   server's session id (as `HKMetadataKeyExternalUUID` and as a sync
@@ -146,6 +156,7 @@ final class HealthSync {
     private static let writtenKey = "healthWrittenSessions"
     private static let weightSeenKey = "healthWeightSeenAt"
     private static let heightSeenKey = "healthHeightSeenAt"
+    private static let linkedKey = "healthLinkedSessions"
 
     enum WriteAccess { case allowed, denied, notAsked }
 
@@ -168,7 +179,8 @@ final class HealthSync {
     }
 
     private static var readTypes: Set<HKObjectType> {
-        [HKObjectType.workoutType(), HKQuantityType(.bodyMass), HKQuantityType(.height)]
+        [HKObjectType.workoutType(), HKQuantityType(.bodyMass), HKQuantityType(.height),
+         HKQuantityType(.activeEnergyBurned), HKQuantityType(.heartRate)]
     }
 
     // MARK: Connect
@@ -225,6 +237,60 @@ final class HealthSync {
         (weight, height, externalWorkouts) = await (w, h, x)
     }
 
+    // MARK: Links
+
+    /// Session id → linked HKWorkout UUID. Mirrors the server, so the Today
+    /// card can hide linked Watch workouts and writes can be skipped offline.
+    private(set) var linked: [String: String] = UserDefaults.standard.dictionary(forKey: HealthSync.linkedKey) as? [String: String] ?? [:]
+
+    func isLinked(workout id: UUID) -> Bool { linked.values.contains(id.uuidString) }
+    func isLinked(session id: String) -> Bool { linked[id] != nil }
+
+    func markLinked(sessionId: String, workoutId: String) {
+        linked[sessionId] = workoutId
+        UserDefaults.standard.set(linked, forKey: Self.linkedKey)
+        externalWorkouts.removeAll { $0.id.uuidString == workoutId }
+        removePending(sessionId: sessionId)
+    }
+
+    func markUnlinked(sessionId: String) {
+        linked[sessionId] = nil
+        UserDefaults.standard.set(linked, forKey: Self.linkedKey)
+    }
+
+    /// Every workout other apps saved between two dates, oldest first, with
+    /// what the Watch measured. Unbounded: a backfill wants all of them.
+    func externalWorkouts(from start: Date, to end: Date) async -> [ExternalWorkout] {
+        guard isEnabled, isAvailable else { return [] }
+        let descriptor = HKSampleQueryDescriptor(
+            predicates: [.workout(HKQuery.predicateForSamples(withStart: start, end: end))],
+            sortDescriptors: [SortDescriptor(\.startDate)])
+        guard let workouts = try? await descriptor.result(for: store) else { return [] }
+        return workouts.compactMap(external)
+    }
+
+    /// Removes the workout Eternal wrote for a session, now that a linked
+    /// Watch workout stands for it. Only ever touches Eternal's own samples.
+    func deleteOwnWorkout(sessionId: String) async -> Bool {
+        guard isEnabled, isAvailable else { return false }
+        removePending(sessionId: sessionId)
+        let predicate = HKQuery.predicateForObjects(withMetadataKey: HKMetadataKeyExternalUUID, allowedValues: [sessionId])
+        let descriptor = HKSampleQueryDescriptor(predicates: [.workout(predicate)], sortDescriptors: [])
+        guard let found = try? await descriptor.result(for: store) else { return false }
+        let mine = found.filter { $0.sourceRevision.source.bundleIdentifier == Bundle.main.bundleIdentifier }
+        guard !mine.isEmpty else { return false }
+        do { try await store.delete(mine); return true } catch { return false }
+    }
+
+    private func removePending(sessionId: String) {
+        guard var queue = Storage.load([PendingWrite].self, from: Self.pendingFile),
+              queue.contains(where: { $0.sessionId == sessionId }) else { return }
+        queue.removeAll { $0.sessionId == sessionId }
+        // Counts as handled, so a replayed completion doesn't queue it again.
+        written.insert(sessionId)
+        if queue.isEmpty { Storage.remove(Self.pendingFile) } else { Storage.save(queue, to: Self.pendingFile) }
+    }
+
     private func latest(_ id: HKQuantityTypeIdentifier, unit: HKUnit) async -> HealthReading? {
         let descriptor = HKSampleQueryDescriptor(
             predicates: [.quantitySample(type: HKQuantityType(id))],
@@ -241,15 +307,23 @@ final class HealthSync {
             sortDescriptors: [SortDescriptor(\.endDate, order: .reverse)],
             limit: 30)
         guard let workouts = try? await descriptor.result(for: store) else { return [] }
-        let mine = Bundle.main.bundleIdentifier
-        return workouts.compactMap { w in
-            // Ours already show as real sessions.
-            if w.sourceRevision.source.bundleIdentifier == mine
-                || (w.metadata?[HKMetadataKeyWorkoutBrandName] as? String) == Self.brand { return nil }
-            let distance = w.totalDistance?.doubleValue(for: .meter())
-            return ExternalWorkout(id: w.uuid, activity: w.workoutActivityType, start: w.startDate, end: w.endDate,
-                                   source: w.sourceRevision.source.name, distanceMeters: distance.flatMap { $0 > 0 ? $0 : nil })
-        }
+        // Linked ones are already sessions here; showing them again double-counts.
+        return workouts.compactMap(external).filter { !isLinked(workout: $0.id) }
+    }
+
+    /// A workout another app saved, or nil for Eternal's own.
+    private func external(_ w: HKWorkout) -> ExternalWorkout? {
+        if w.sourceRevision.source.bundleIdentifier == Bundle.main.bundleIdentifier
+            || (w.metadata?[HKMetadataKeyWorkoutBrandName] as? String) == Self.brand { return nil }
+        let distance = w.totalDistance?.doubleValue(for: .meter())
+        let bpm = HKUnit.count().unitDivided(by: .minute())
+        let energy = w.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie())
+        let heart = w.statistics(for: HKQuantityType(.heartRate))
+        return ExternalWorkout(id: w.uuid, activity: w.workoutActivityType, start: w.startDate, end: w.endDate,
+                               source: w.sourceRevision.source.name, distanceMeters: distance.flatMap { $0 > 0 ? $0 : nil },
+                               activeCalories: energy.flatMap { $0 > 0 ? $0 : nil },
+                               avgHeartRate: heart?.averageQuantity()?.doubleValue(for: bpm),
+                               maxHeartRate: heart?.maximumQuantity()?.doubleValue(for: bpm))
     }
 
     // MARK: Profile offers
@@ -299,7 +373,8 @@ final class HealthSync {
     /// completion, including queued ones and replays of one already sent;
     /// the session id makes repeats a no-op.
     func record(sessionId: String, draft: HealthWorkoutDraft) async {
-        guard isEnabled, isAvailable, !written.contains(sessionId) else { return }
+        // A linked session is already in Health, as the Watch's workout.
+        guard isEnabled, isAvailable, !written.contains(sessionId), !isLinked(session: sessionId) else { return }
         var queue = Storage.load([PendingWrite].self, from: Self.pendingFile) ?? []
         if !queue.contains(where: { $0.sessionId == sessionId }) {
             queue.append(PendingWrite(sessionId: sessionId, draft: draft))
@@ -319,7 +394,7 @@ final class HealthSync {
         guard !queue.isEmpty else { return }
         guard store.authorizationStatus(for: HKObjectType.workoutType()) == .sharingAuthorized else { return }
         var remaining: [PendingWrite] = []
-        for item in queue where !written.contains(item.sessionId) {
+        for item in queue where !written.contains(item.sessionId) && !isLinked(session: item.sessionId) {
             if await save(item) { written.insert(item.sessionId) } else { remaining.append(item) }
         }
         queue = remaining
@@ -371,7 +446,7 @@ final class HealthSync {
     }
 }
 
-extension HKWorkoutActivityType {
+nonisolated extension HKWorkoutActivityType {
     var displayName: String {
         switch self {
         case .running: "Run"

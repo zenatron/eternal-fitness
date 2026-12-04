@@ -9,6 +9,7 @@ import {
   jsonb,
   index,
   unique,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import { relations, sql } from 'drizzle-orm';
 import type { WorkoutTemplateData, WorkoutSessionData, ActiveWorkoutSessionData } from '@/types/workout';
@@ -124,6 +125,18 @@ export const workoutSessions = pgTable(
     personalRecords: jsonb('personal_records'),
     /** XP completing this session awarded; null for sessions from before it was stored. */
     xpAwarded: integer('xp_awarded'),
+    /**
+     * The Apple Health workout (usually from the Watch) this session is the
+     * same training as: its HKWorkout UUID. Set by the phone when the two
+     * overlap in time; one Health workout links to at most one session.
+     */
+    healthWorkoutId: text('health_workout_id'),
+    /** The app or device that recorded it, e.g. "Apple Watch". */
+    healthSource: text('health_source'),
+    /** Active kilocalories the linked workout measured. */
+    activeCalories: doublePrecision('active_calories'),
+    avgHeartRate: doublePrecision('avg_heart_rate'),
+    maxHeartRate: doublePrecision('max_heart_rate'),
     userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
     workoutTemplateId: text('workout_template_id').references(() => workoutTemplates.id),
   },
@@ -141,6 +154,9 @@ export const workoutSessions = pgTable(
     index('workout_sessions_user_scheduled_idx')
       .on(table.userId, table.scheduledAt)
       .where(sql`completed_at IS NULL`),
+    uniqueIndex('workout_sessions_user_health_workout_idx')
+      .on(table.userId, table.healthWorkoutId)
+      .where(sql`health_workout_id IS NOT NULL`),
   ],
 );
 

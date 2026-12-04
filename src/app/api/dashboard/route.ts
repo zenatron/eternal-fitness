@@ -95,6 +95,7 @@ export async function GET() {
           id: true,
           completedAt: true,
           totalVolume: true,
+          activeCalories: true,
         },
         extras: { snapshotName: snapshotNameSql.as('snapshot_name') },
         with: { workoutTemplate: { columns: { id: true, name: true } } },
@@ -241,6 +242,8 @@ export async function GET() {
           // The figure itself, for clients that format numbers their own way
           // (the iOS app shortens only past 10,000, like its other figures).
           volume: session.totalVolume > 0 ? session.totalVolume : null,
+          // From a linked Watch workout; null when none is linked.
+          activeCalories: session.activeCalories != null ? Math.round(session.activeCalories) : null,
         };
       }),
       stats: {

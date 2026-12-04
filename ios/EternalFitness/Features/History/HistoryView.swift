@@ -150,7 +150,8 @@ struct SessionRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(session.title).font(.body.weight(.semibold))
                 Text([session.duration.map { Format.duration(seconds: $0) }, Format.count(session.totalSets, "set"),
-                      session.totalVolume > 0 ? Format.volume(session.totalVolume, metric: metric) : nil]
+                      session.totalVolume > 0 ? Format.volume(session.totalVolume, metric: metric) : nil,
+                      session.activeCalories.map { "\(Int($0.rounded())) kcal" }]
                     .compactMap { $0 }.joined(separator: " · "))
                     .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
                 if relative > 0 {

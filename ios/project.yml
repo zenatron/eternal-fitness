@@ -10,7 +10,7 @@ settings:
     SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
     SWIFT_APPROACHABLE_CONCURRENCY: YES
     MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "5"
+    CURRENT_PROJECT_VERSION: "6"
     DEVELOPMENT_TEAM: 9SQM8226ZH
     CODE_SIGN_STYLE: Automatic
 targets:
@@ -33,7 +33,7 @@ targets:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
-        INFOPLIST_KEY_NSHealthShareUsageDescription: Eternal reads your weight and height to keep your profile current, and shows workouts from other apps alongside your lifting.
+        INFOPLIST_KEY_NSHealthShareUsageDescription: Eternal reads your weight and height to keep your profile current, and the calories and heart rate of Watch workouts to add to the sessions they match.
         INFOPLIST_KEY_NSHealthUpdateUsageDescription: Eternal saves each workout you finish to Health, with its time and any cardio distance, so it counts toward your activity.
         INFOPLIST_KEY_NSSupportsLiveActivities: YES
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO

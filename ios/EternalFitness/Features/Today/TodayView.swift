@@ -47,7 +47,13 @@ struct TodayView: View {
                 }
             }
             .refreshable { await load(); await model.loadRecovery(); await model.loadTemplates(); await health.refresh() }
-            .task(id: model.historyRevision) { await load(); await health.refresh() }
+            .task(id: model.historyRevision) {
+                await load()
+                // A Watch workout stopped since the last look links now; reload
+                // so its calories show without waiting for the next visit.
+                if await HealthLinker(api: model.api).reconcileRecent() > 0 { await load() }
+                await health.refresh()
+            }
             .sheet(isPresented: $showProfile) { ProfileView() }
             .navigationDestination(for: SessionSummary.self) { SessionDetailView(sessionId: $0.id) }
             .navigationDestination(for: String.self) { SessionDetailView(sessionId: $0) }
@@ -378,15 +384,24 @@ struct TodayView: View {
                                 // At accessibility sizes the volume joins the date line,
                                 // so the name keeps the full width instead of wrapping word by word.
                                 if typeSize.isAccessibilitySize {
-                                    Text([Format.relative(item.completedAt), volumeText(item)].compactMap { $0 }.joined(separator: " · "))
+                                    Text([Format.relative(item.completedAt), volumeText(item), caloriesText(item)].compactMap { $0 }.joined(separator: " · "))
                                         .font(.footnote).foregroundStyle(.secondary)
                                 } else {
                                     Text(Format.relative(item.completedAt)).font(.footnote).foregroundStyle(.secondary)
                                 }
                             }
                             Spacer()
-                            if !typeSize.isAccessibilitySize, let v = volumeText(item) {
-                                Text(v).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                            if !typeSize.isAccessibilitySize {
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    if let v = volumeText(item) {
+                                        Text(v).font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                                    }
+                                    if let kcal = caloriesText(item) {
+                                        Label(kcal, systemImage: "heart.fill")
+                                            .labelStyle(CalorieLabel())
+                                            .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+                                    }
+                                }
                             }
                             Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
                         }
@@ -409,6 +424,20 @@ private extension TodayView {
     func volumeText(_ item: Dashboard.Activity) -> String? {
         if let v = item.volume, v > 0 { return Format.volume(v, metric: model.useMetric) }
         return item.volumeLabel
+    }
+
+    func caloriesText(_ item: Dashboard.Activity) -> String? {
+        item.activeCalories.map { "\(Int($0.rounded())) kcal" }
+    }
+}
+
+/// A small pink heart before the figure: the number came from Apple Health.
+private struct CalorieLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 3) {
+            configuration.icon.imageScale(.small).foregroundStyle(.pink).accessibilityHidden(true)
+            configuration.title
+        }
     }
 }
 

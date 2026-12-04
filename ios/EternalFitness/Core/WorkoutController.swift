@@ -241,10 +241,16 @@ final class WorkoutController {
             // A replay of a completion already sent carries the same session id,
             // so Health still gets exactly one workout.
             if let id = result.session?.id {
-                let draft = pending.health ?? HealthWorkoutDraft.make(
-                    name: pending.workoutName, start: pending.startedAt, end: pending.completedAt,
-                    activeSeconds: pending.duration, session: pending.snapshot, lookup: exerciseLookup)
-                await HealthSync.shared.record(sessionId: id, draft: draft)
+                // A Watch workout already saved for the same training stands
+                // for this one in Health; writing another would count it twice.
+                let linked = await HealthLinker(api: api).linkIfRecorded(
+                    sessionId: id, start: pending.startedAt, end: pending.completedAt)
+                if !linked {
+                    let draft = pending.health ?? HealthWorkoutDraft.make(
+                        name: pending.workoutName, start: pending.startedAt, end: pending.completedAt,
+                        activeSeconds: pending.duration, session: pending.snapshot, lookup: exerciseLookup)
+                    await HealthSync.shared.record(sessionId: id, draft: draft)
+                }
             }
             return result
         } catch let error as APIError {

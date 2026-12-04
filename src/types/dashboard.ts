@@ -16,6 +16,8 @@ export interface ActivityEntry {
   volumeLabel: string | null;
   /** The same volume as a number, in the user's unit. Null when no weight was moved. */
   volume: number | null;
+  /** Active kcal from a linked Apple Health workout. Null when none is linked. */
+  activeCalories?: number | null;
 }
 // Progress data
 export interface ProgressData {

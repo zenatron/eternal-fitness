@@ -16,10 +16,24 @@ struct ExerciseDetailView: View {
     @State private var error: Error?
     @State private var series: Series = .e1rm
     @State private var selected: Date?
+    /// The in-content title has scrolled under the bar; show the bar's own.
+    @State private var titleHidden = false
+
+    private var title: String { history?.name ?? "" }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
+                // Exercise names run long ("Cable Rope Hammer Curls"), and a
+                // system large title never wraps; it truncates. This one wraps.
+                if history != nil {
+                Text(title)
+                    .font(.largeTitle.bold())
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
+                }
                 if let h = history { content(h) }
                 else if let error { LoadFailed(error: error, retry: load) }
                 else { ProgressView().padding(40) }
@@ -30,8 +44,17 @@ struct ExerciseDetailView: View {
             .frame(maxWidth: .infinity)
         }
         .background(Theme.background)
-        .navigationTitle(history?.name ?? exerciseKey)
-        .navigationBarTitleDisplayMode(.large)
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 44 } action: { _, hidden in
+            withAnimation(.easeOut(duration: 0.15)) { titleHidden = hidden }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text(title).font(.headline).lineLimit(1).opacity(titleHidden ? 1 : 0)
+                    .accessibilityHidden(!titleHidden)
+            }
+        }
         .task { await load() }
     }
 

@@ -79,49 +79,12 @@ private struct OverviewSection: View {
     var body: some View {
         VStack(spacing: 16) {
             if let report {
-                Card {
-                    Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 14) {
-                        GridRow {
-                            metric("\(Int(report.summary.workouts.value))", "workouts", report.summary.workouts)
-                            metric(Format.volumeFigure(report.summary.volume.value), Format.unit(model.useMetric), report.summary.volume)
-                        }
-                        GridRow {
-                            metric(Format.number(report.summary.hours.value), "hours", report.summary.hours)
-                            metric("\(Int(report.summary.sets.value))", "sets", report.summary.sets)
-                        }
-                    }
-                }
-                Card {
-                    VStack(alignment: .leading, spacing: 12) {
-                        SectionLabel("Volume")
-                        Chart(report.frequency) { bucket in
-                            BarMark(x: .value("Date", Format.day(bucket.date) ?? .now, unit: chartUnit(report.period.groupBy)),
-                                    y: .value("Volume", bucket.volume))
-                                .foregroundStyle(model.accent.color.gradient)
-                                .cornerRadius(3)
-                        }
-                        .chartYAxis { AxisMarks { v in AxisGridLine(); AxisValueLabel { if let d = v.as(Double.self) { Text(Format.compact(d)) } } } }
-                        .frame(height: 180)
-                        .accessibilityLabel("Volume per \(report.period.groupBy)")
-                    }
+                Headline(report: report, period: period, metric: model.useMetric)
+                if report.frequency.contains(where: { $0.workouts > 0 }) {
+                    ForgeLog(report: report, metric: model.useMetric)
                 }
                 if !report.topExercises.isEmpty {
-                    Card {
-                        VStack(alignment: .leading, spacing: 10) {
-                            SectionLabel("Most volume")
-                            ForEach(report.topExercises.prefix(6)) { ex in
-                                NavigationLink(value: ExerciseRoute(key: ex.name)) {
-                                    HStack {
-                                        Text(ex.name).foregroundStyle(.primary)
-                                        Spacer()
-                                        Text("\(Format.count(ex.sets, "set")) · \(Format.volume(ex.volume, metric: model.useMetric))")
-                                            .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
+                    TopLifts(exercises: Array(report.topExercises.prefix(6)), metric: model.useMetric, accent: model.accent.color)
                 }
             } else if let error {
                 LoadFailed(error: error, retry: load)
@@ -133,25 +96,237 @@ private struct OverviewSection: View {
         .toolbar { PeriodMenu(period: $period, all: ProgressPeriod.allCases.map { $0 }, label: \.label) }
     }
 
-    private func chartUnit(_ group: String) -> Calendar.Component {
-        switch group { case "week": .weekOfYear; case "month": .month; default: .day }
-    }
-
-    private func metric(_ value: String, _ label: String, _ m: ProgressReport.Metric) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Figure(value: value, label: label)
-            if period != .all {
-                if m.isNew { Text("New").font(.caption.weight(.semibold)).foregroundStyle(Theme.success) }
-                else { ChangeLabel(change: m.change / 100) }
-            }
-        }
-    }
-
     private func load() async {
         let query = ["period": period.rawValue]
         if report == nil || report?.period.label != period.rawValue { report = model.api.cached("api/progress", query: query) }
         do { report = try await model.api.get("api/progress", query: query); error = nil }
         catch { if !Task.isCancelled, report == nil { self.error = error } }
+    }
+}
+
+private extension ProgressPeriod {
+    /// "in the last 30 days", "this year", for the headline.
+    var span: String {
+        switch self {
+        case .week: "in the last 7 days"
+        case .month: "in the last 30 days"
+        case .quarter: "in the last 90 days"
+        case .year: "in the last year"
+        case .all: "in all"
+        }
+    }
+    var previous: String {
+        switch self {
+        case .week: "the 7 before"
+        case .month: "the 30 before"
+        case .quarter: "the 90 before"
+        case .year: "the year before"
+        case .all: ""
+        }
+    }
+}
+
+/// The period said as a sentence, then its ledger. The comparison is in words
+/// because "+109%" in green next to every figure read as a scoreboard and
+/// said nothing about which number mattered.
+private struct Headline: View {
+    let report: ProgressReport
+    let period: ProgressPeriod
+    let metric: Bool
+
+    var body: some View {
+        let s = report.summary
+        Card {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("\(Format.count(Int(s.workouts.value), "workout")) \(period.span)")
+                        .font(.title2.weight(.bold))
+                    if let line = comparison(s.workouts) {
+                        Text(line).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 20) { cells }
+                    Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 12) {
+                        GridRow { cell(Format.number(s.hours.value), "hours", s.hours); cell(Format.volumeFigure(s.volume.value), Format.unit(metric), s.volume) }
+                        GridRow { cell("\(Int(s.sets.value))", "sets", s.sets); if let c = s.calories, c.measured > 0 { calories(c) } }
+                    }
+                }
+                if let c = s.calories, c.measured > 0, c.measured < Int(s.workouts.value) {
+                    Text("Calories cover the \(Format.count(c.measured, "workout")) linked to a Watch workout.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var cells: some View {
+        let s = report.summary
+        cell(Format.number(s.hours.value), "hours", s.hours)
+        cell("\(Int(s.sets.value))", "sets", s.sets)
+        cell(Format.volumeFigure(s.volume.value), Format.unit(metric), s.volume)
+        if let c = s.calories, c.measured > 0 { calories(c) }
+    }
+
+    private func calories(_ c: ProgressReport.Calories) -> some View {
+        cell(Format.compact(c.value), "kcal", .init(value: c.value, change: c.change, isNew: c.isNew))
+    }
+
+    private func cell(_ value: String, _ label: String, _ m: ProgressReport.Metric) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(value).font(.figure(.title2)).monospacedDigit().lineLimit(1)
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            if period != .all, !m.isNew, m.change != 0 {
+                Text(Format.percent(m.change / 100))
+                    .font(.caption2.weight(.semibold)).monospacedDigit()
+                    .foregroundStyle(m.change > 0 ? Theme.success : .secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func comparison(_ m: ProgressReport.Metric) -> String? {
+        guard period != .all else { return nil }
+        if m.isNew { return "None in \(period.previous)." }
+        // value = previous × (1 + change), so the previous count is recoverable.
+        let previous = Int((m.value / (1 + m.change / 100)).rounded())
+        let diff = Int(m.value) - previous
+        if diff == 0 { return "Same as \(period.previous)." }
+        return "\(abs(diff)) \(diff > 0 ? "more" : "fewer") than \(period.previous)."
+    }
+}
+
+/// Volume over the period, coloured like the forge: a heavy day glows, an
+/// empty one is cold iron. Days are a calendar, so a missed week shows as a
+/// gap in the week it happened; weeks and months are ingots by height.
+private struct ForgeLog: View {
+    let report: ProgressReport
+    let metric: Bool
+
+    private var peak: Double { max(1, report.frequency.map(\.volume).max() ?? 1) }
+
+    var body: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionLabel(report.period.groupBy == "day" ? "Each day" : report.period.groupBy == "week" ? "Each week" : "Each month")
+                if report.period.groupBy == "day" { calendar } else { ingots }
+                HStack(spacing: 8) {
+                    if let best = report.frequency.max(by: { $0.volume < $1.volume }), best.volume > 0 {
+                        Text("Heaviest \(label(best)): \(Format.volume(best.volume, metric: metric))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    legend
+                }
+            }
+        }
+    }
+
+    private func heat(_ b: ProgressReport.Bucket) -> Double { b.volume > 0 ? 0.3 + 0.7 * b.volume / peak : 0 }
+
+    private var calendar: some View {
+        let cal = Calendar.current
+        let days = report.frequency.compactMap { b in Format.day(b.date).map { (b, $0) } }
+        let lead = days.first.map { (cal.component(.weekday, from: $0.1) - cal.firstWeekday + 7) % 7 } ?? 0
+        let symbols = cal.veryShortStandaloneWeekdaySymbols
+        let ordered = Array(symbols[(cal.firstWeekday - 1)...] + symbols[..<(cal.firstWeekday - 1)])
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 5), count: 7)
+        return LazyVGrid(columns: columns, spacing: 5) {
+            ForEach(Array(ordered.enumerated()), id: \.offset) { _, d in
+                Text(d).font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            ForEach(0..<lead, id: \.self) { _ in Color.clear.frame(height: 34) }
+            ForEach(days, id: \.0.id) { bucket, date in
+                let trained = bucket.workouts > 0
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(trained ? AnyShapeStyle(Heat.color(heat(bucket))) : AnyShapeStyle(Color(.tertiarySystemFill)))
+                    .frame(height: 34)
+                    .overlay {
+                        Text("\(cal.component(.day, from: date))")
+                            .font(.caption2.weight(trained ? .bold : .regular)).monospacedDigit()
+                            .foregroundStyle(trained ? (heat(bucket) > 0.75 ? Color.black.opacity(0.75) : .white) : Color.secondary)
+                    }
+                    .overlay {
+                        if cal.isDateInToday(date) {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color(.label).opacity(0.5), lineWidth: 1.5)
+                        }
+                    }
+                    .accessibilityElement()
+                    .accessibilityLabel(date.formatted(.dateTime.weekday(.wide).month().day()))
+                    .accessibilityValue(trained ? "\(Format.count(bucket.workouts, "workout")), \(Format.volume(bucket.volume, metric: metric))" : "Rest")
+            }
+        }
+    }
+
+    private var ingots: some View {
+        Chart(report.frequency) { b in
+            BarMark(x: .value("Date", Format.day(b.date) ?? .now, unit: report.period.groupBy == "week" ? .weekOfYear : .month),
+                    y: .value("Volume", b.volume))
+                .foregroundStyle(Heat.color(heat(b)))
+                .cornerRadius(4)
+        }
+        .chartYAxis { AxisMarks(values: .automatic(desiredCount: 3)) { v in AxisGridLine(); AxisValueLabel { if let d = v.as(Double.self) { Text(Format.compact(d)) } } } }
+        .frame(height: 160)
+        .accessibilityLabel("Volume per \(report.period.groupBy)")
+    }
+
+    private var legend: some View {
+        HStack(spacing: 3) {
+            Text("Light").font(.caption2).foregroundStyle(.tertiary)
+            ForEach([0.3, 0.55, 0.8, 1.0], id: \.self) { h in
+                RoundedRectangle(cornerRadius: 2).fill(Heat.color(h)).frame(width: 10, height: 10)
+            }
+            Text("Heavy").font(.caption2).foregroundStyle(.tertiary)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func label(_ b: ProgressReport.Bucket) -> String {
+        guard let d = Format.day(b.date) else { return b.date }
+        switch report.period.groupBy {
+        case "day": return d.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
+        case "week": return "week of " + d.formatted(.dateTime.month(.abbreviated).day())
+        default: return d.formatted(.dateTime.month(.wide).year())
+        }
+    }
+}
+
+/// Where the work went: each lift's share of the heaviest one, as a bar.
+private struct TopLifts: View {
+    let exercises: [ProgressReport.TopExercise]
+    let metric: Bool
+    let accent: Color
+
+    var body: some View {
+        let top = max(1, exercises.first?.volume ?? 1)
+        Card {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionLabel("Most volume")
+                ForEach(exercises) { ex in
+                    NavigationLink(value: ExerciseRoute(key: ex.name)) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(ex.name).font(.body.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
+                                Spacer()
+                                Text(Format.volume(ex.volume, metric: metric)).font(.subheadline).monospacedDigit()
+                            }
+                            GeometryReader { geo in
+                                Capsule().fill(accent.opacity(0.15))
+                                    .overlay(alignment: .leading) {
+                                        Capsule().fill(accent).frame(width: max(4, geo.size.width * ex.volume / top))
+                                    }
+                            }
+                            .frame(height: 5)
+                            Text("\(Format.count(ex.sets, "set")) over \(Format.count(ex.sessions, "session"))")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
     }
 }
 
@@ -168,14 +343,9 @@ private struct StrengthSection: View {
             if let insights {
                 let trends = insights.exercises.sorted { ($0.change ?? -1) > ($1.change ?? -1) }
                 let stalled = trends.filter { $0.stalled == true }
-                if !stalled.isEmpty {
-                    Card {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Label("Stalled", systemImage: "pause.circle").font(.headline)
-                            Text("No new best in three weeks: " + stalled.map(\.name).formatted(.list(type: .and)) + ". A rep range change or a deload week often moves it.")
-                                .font(.subheadline).foregroundStyle(.secondary)
-                        }
-                    }
+                let fresh = trends.filter(\.bestThisWeek).sorted { ($0.daysSinceBest ?? 0) < ($1.daysSinceBest ?? 0) }
+                if !fresh.isEmpty || !stalled.isEmpty {
+                    LiftNews(fresh: fresh, stalled: stalled, accent: model.accent.color)
                 }
                 if trends.isEmpty {
                     ContentUnavailableView("Not enough data yet", systemImage: "chart.line.uptrend.xyaxis",
@@ -221,11 +391,17 @@ private struct TrendRow: View {
                 Text(trend.name).font(.body.weight(.semibold)).foregroundStyle(.primary)
                 HStack(spacing: 8) {
                     Text("e1RM \(Format.number(trend.current, maxFraction: 0)) \(Format.unit(metric))").monospacedDigit()
-                    if let pw = trend.perWeek, abs(pw) >= 0.1 {
+                    if trend.stalled == true, let day = trend.lastBestDay {
+                        Label("No best since \(Format.relative(Format.day(day)))", systemImage: "pause")
+                    } else if trend.bestThisWeek {
+                        Label("New best", systemImage: "arrow.up").foregroundStyle(accent)
+                    } else if let pw = trend.perWeek, abs(pw) >= 0.1 {
                         Text("\(pw > 0 ? "+" : "")\(Format.number(pw))/wk").monospacedDigit()
                     }
                 }
                 .font(.caption).foregroundStyle(.secondary)
+                .labelStyle(TightLabel())
+                .lineLimit(1)
             }
             Spacer()
             Chart(Array(trend.points.enumerated()), id: \.offset) { i, p in
@@ -242,6 +418,82 @@ private struct TrendRow: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .contentShape(.rect)
+    }
+}
+
+/// An icon and title with caption-sized spacing; the system label's gap is
+/// sized for body text and pushed "New best" onto two lines.
+private struct TightLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 3) { configuration.icon.imageScale(.small); configuration.title }
+    }
+}
+
+/// What changed lately, good news first. Each lift is named in the heading so
+/// the card can't be read as a verdict on all training.
+private struct LiftNews: View {
+    let fresh: [StrengthInsights.ExerciseTrend]
+    let stalled: [StrengthInsights.ExerciseTrend]
+    let accent: Color
+
+    var body: some View {
+        Card(padding: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                if !fresh.isEmpty {
+                    item(icon: "arrow.up.circle.fill", tint: accent,
+                         title: fresh.count == 1 ? "New best: \(fresh[0].name)" : "New bests on \(fresh.count) lifts",
+                         detail: fresh.count == 1 ? when(fresh[0]) : names(fresh),
+                         route: fresh.count == 1 ? fresh[0].key : nil)
+                }
+                if !fresh.isEmpty && !stalled.isEmpty { Divider().padding(.leading, 52) }
+                if !stalled.isEmpty {
+                    item(icon: "pause.circle", tint: .secondary,
+                         title: stalled.count == 1 ? "\(stalled[0].name) has stalled" : "\(stalled.count) lifts have stalled",
+                         detail: stalledDetail,
+                         route: stalled.count == 1 ? stalled[0].key : nil)
+                }
+            }
+        }
+    }
+
+    private var stalledDetail: String {
+        let tip = "A rep range change or a deload week often moves it."
+        if stalled.count == 1, let t = stalled.first {
+            if let day = t.lastBestDay, t.sessionsSinceBest > 0 {
+                return "No new best since \(Format.relative(Format.day(day))), over \(Format.count(t.sessionsSinceBest, "session")). " + tip
+            }
+            return "No new best in three weeks. " + tip
+        }
+        return names(stalled) + ": no new best in three weeks. " + tip
+    }
+
+    private func when(_ t: StrengthInsights.ExerciseTrend) -> String {
+        guard let day = t.lastBestDay else { return "" }
+        return Format.relative(Format.day(day)) + ", e1RM \(Format.number(t.current, maxFraction: 0))"
+    }
+
+    private func names(_ ts: [StrengthInsights.ExerciseTrend]) -> String {
+        ts.map(\.name).formatted(.list(type: .and))
+    }
+
+    @ViewBuilder
+    private func item(icon: String, tint: some ShapeStyle, title: String, detail: String, route: String?) -> some View {
+        let row = HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Image(systemName: icon).font(.title3).foregroundStyle(tint).frame(width: 24)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline).foregroundStyle(.primary)
+                Text(detail).font(.subheadline).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            if route != nil { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
+        }
+        .padding(16)
+        .contentShape(.rect)
+        if let route {
+            NavigationLink(value: ExerciseRoute(key: route)) { row }.buttonStyle(.plain)
+        } else {
+            row
+        }
     }
 }
 
@@ -302,43 +554,30 @@ private struct MusclesSection: View {
 private struct RecordsSection: View {
     @Environment(AppModel.self) private var model
     @State private var list: RecordList?
-    @State private var type = "oneRepMax"
     @State private var error: Error?
 
-    private let types = [("oneRepMax", "Est. 1RM"), ("weight", "Heaviest"), ("volume", "Volume")]
+    /// Every record one lift holds, for one row.
+    struct Lift: Identifiable {
+        let name: String
+        var records: [String: RecordList.Record] = [:]
+        var id: String { name }
+        var latest: RecordList.Record? { records.values.max { ($0.achievedAt ?? .distantPast) < ($1.achievedAt ?? .distantPast) } }
+    }
+
+    private static let fresh: TimeInterval = 14 * 86400
 
     var body: some View {
         VStack(spacing: 16) {
-            Picker("Record", selection: $type) {
-                ForEach(types, id: \.0) { Text($0.1).tag($0.0) }
-            }
-            .pickerStyle(.segmented)
-
             if let list {
-                let records = list.records.filter { $0.type == type }.sorted { $0.value > $1.value }
-                if records.isEmpty {
+                let lifts = group(list.records)
+                if lifts.isEmpty {
                     ContentUnavailableView("No records yet", systemImage: "trophy", description: Text("Finish a workout and your bests appear here."))
-                }
-                Card(padding: 0) {
-                    VStack(spacing: 0) {
-                        ForEach(Array(records.enumerated()), id: \.element.id) { i, r in
-                            if i > 0 { Divider().padding(.leading, 16) }
-                            NavigationLink(value: ExerciseRoute(key: r.exerciseName)) {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(r.exerciseName).font(.body.weight(.medium)).foregroundStyle(.primary)
-                                        Text(Format.relative(r.achievedAt)).font(.caption).foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    Text(type == "volume" ? Format.volume(r.value, metric: model.useMetric) : Format.weight(r.value.rounded(), metric: model.useMetric))
-                                        .font(.figure(.title3)).monospacedDigit()
-                                }
-                                .padding(.horizontal, 16).padding(.vertical, 12)
-                                .contentShape(.rect)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
+                } else {
+                    let cutoff = Date.now.addingTimeInterval(-Self.fresh)
+                    let recent = lifts.filter { ($0.latest?.achievedAt ?? .distantPast) > cutoff }
+                    let older = lifts.filter { ($0.latest?.achievedAt ?? .distantPast) <= cutoff }
+                    if !recent.isEmpty { block("Set in the last two weeks", recent) }
+                    if !older.isEmpty { block(recent.isEmpty ? "Your bests" : "Earlier", older) }
                 }
             } else if let error {
                 LoadFailed(error: error, retry: load)
@@ -349,10 +588,104 @@ private struct RecordsSection: View {
         .task { await load() }
     }
 
+    private func block(_ title: String, _ lifts: [Lift]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionLabel(title).padding(.horizontal, 4)
+            Card(padding: 0) {
+                VStack(spacing: 0) {
+                    ForEach(Array(lifts.enumerated()), id: \.element.id) { i, lift in
+                        if i > 0 { Divider().padding(.leading, 38) }
+                        NavigationLink(value: ExerciseRoute(key: lift.name)) {
+                            RecordRow(lift: lift, metric: model.useMetric)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private func group(_ records: [RecordList.Record]) -> [Lift] {
+        var byName: [String: Lift] = [:]
+        for r in records { byName[r.exerciseName, default: Lift(name: r.exerciseName)].records[r.type] = r }
+        return byName.values.sorted { ($0.latest?.achievedAt ?? .distantPast) > ($1.latest?.achievedAt ?? .distantPast) }
+    }
+
     private func load() async {
         list = model.api.cached("api/personal-records") ?? list
         do { list = try await model.api.get("api/personal-records"); error = nil }
         catch { if !Task.isCancelled, list == nil { self.error = error } }
+    }
+}
+
+/// One lift's bests. The dot is the newest record's heat: white-hot the day
+/// it was set, cooling to grey over a few weeks, the same metal as the forge.
+private struct RecordRow: View {
+    let lift: RecordsSection.Lift
+    let metric: Bool
+
+    var body: some View {
+        let latest = lift.latest
+        HStack(alignment: .top, spacing: 12) {
+            Circle()
+                .fill(Heat.color(heat(latest?.achievedAt)))
+                .frame(width: 10, height: 10)
+                .padding(.top, 7)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(lift.name).font(.body.weight(.semibold)).foregroundStyle(.primary)
+                if let latest {
+                    Text("\(Format.relative(latest.achievedAt)) · \(Format.prType(latest.type))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if !details.isEmpty {
+                    Text(details).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+            Spacer(minLength: 8)
+            if let (value, label) = headline {
+                VStack(alignment: .trailing, spacing: 0) {
+                    Text(value).font(.figure(.title2)).monospacedDigit()
+                    Text(label).font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func heat(_ date: Date?) -> Double {
+        guard let date else { return 0 }
+        let days = max(0, Date.now.timeIntervalSince(date) / 86400)
+        return pow(0.5, days / 7)
+    }
+
+    /// The figure on the right: e1RM for lifts, the longest or farthest for cardio.
+    private var headline: (String, String)? {
+        let u = Format.unit(metric)
+        if let r = lift.records["oneRepMax"] { return (Format.number(r.value.rounded(), maxFraction: 0), "e1RM, \(u)") }
+        if let r = lift.records["weight"] { return (Format.number(r.value), "heaviest, \(u)") }
+        if let r = lift.records["distance"] { return (Format.distance(meters: r.value, metric: metric), "farthest") }
+        if let r = lift.records["duration"] { return (Format.duration(seconds: r.value), "longest") }
+        if let r = lift.records["volume"] { return (Format.volumeFigure(r.value), "volume, \(u)") }
+        return nil
+    }
+
+    /// The other bests, in a line.
+    private var details: String {
+        var parts: [String] = []
+        if lift.records["oneRepMax"] != nil, let w = lift.records["weight"] {
+            parts.append("Heaviest \(Format.number(w.value))\(w.reps.map { " × \($0)" } ?? "")")
+        }
+        if let v = lift.records["volume"], headline?.1.hasPrefix("volume") != true {
+            parts.append("Best day \(Format.volume(v.value, metric: metric))")
+        }
+        if lift.records["distance"] != nil, let d = lift.records["duration"] {
+            parts.append("Longest \(Format.duration(seconds: d.value))")
+        }
+        return parts.joined(separator: " · ")
     }
 }
 

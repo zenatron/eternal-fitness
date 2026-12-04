@@ -203,13 +203,16 @@ struct ProfileView: View {
             }
             .disabled(connecting)
             if health.isEnabled && health.needsReview {
-                Button("Allow reading weight and height") { Task { await health.connect() } }
+                Button("Allow reading calories and heart rate") { Task { await health.connect() } }
+            }
+            if health.isEnabled {
+                NavigationLink("Link Watch workouts") { HealthLinkView() }
             }
         } header: {
             Text("Apple Health")
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Saves each finished workout to Health, with its time and cardio distance. Reads your weight and height, and shows workouts from other apps on Today.")
+                Text("Saves each finished workout to Health, with its time and cardio distance. When the Watch recorded the same workout, Eternal links to it instead: the session gets its calories and heart rate, and Health keeps one workout, not two.")
                 if health.isEnabled {
                     if health.writeAccess == .denied {
                         Text("Saving workouts is turned off. Turn on Workouts for Eternal in Settings › Health › Data Access & Devices.")

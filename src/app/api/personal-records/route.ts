@@ -30,6 +30,10 @@ export async function GET(request: Request) {
       type: string;
       value: number;
       achievedAt: string;
+      /** The set behind it: reps for a heaviest lift, weight × reps for an e1RM. */
+      reps?: number;
+      weight?: number;
+      sessionId?: string;
     }> = [];
 
     Object.entries(personalRecords).forEach(([exerciseName, exercisePR]) => {
@@ -42,6 +46,9 @@ export async function GET(request: Request) {
           type: 'oneRepMax',
           value: exercisePR.maxOneRepMax.value,
           achievedAt: exercisePR.maxOneRepMax.achievedAt,
+          weight: exercisePR.maxOneRepMax.weight,
+          reps: exercisePR.maxOneRepMax.reps,
+          sessionId: exercisePR.maxOneRepMax.sessionId,
         });
       }
       if (exercisePR.maxWeight) {
@@ -51,6 +58,8 @@ export async function GET(request: Request) {
           type: 'weight',
           value: exercisePR.maxWeight.value,
           achievedAt: exercisePR.maxWeight.achievedAt,
+          reps: exercisePR.maxWeight.reps,
+          sessionId: exercisePR.maxWeight.sessionId,
         });
       }
       if (exercisePR.maxVolume) {

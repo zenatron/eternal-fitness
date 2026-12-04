@@ -220,6 +220,9 @@ nonisolated struct SessionSummary: Decodable, Hashable, Identifiable, Sendable {
     var workoutTemplateId: String?
     var snapshotName: String?
     var workoutTemplate: TemplateRef?
+    var healthWorkoutId: String?
+    var healthSource: String?
+    var activeCalories: Double?
 
     var title: String { workoutTemplate?.name ?? snapshotName ?? "Quick workout" }
 }
@@ -247,6 +250,11 @@ nonisolated struct SessionDetail: Decodable, Hashable, Identifiable, Sendable {
     var workoutTemplateId: String?
     var snapshotName: String?
     var workoutTemplate: SessionSummary.TemplateRef?
+    var healthWorkoutId: String?
+    var healthSource: String?
+    var activeCalories: Double?
+    var avgHeartRate: Double?
+    var maxHeartRate: Double?
 
     var title: String { workoutTemplate?.name ?? snapshotName ?? performanceData?.templateSnapshot?.metadata.name ?? "Quick workout" }
 

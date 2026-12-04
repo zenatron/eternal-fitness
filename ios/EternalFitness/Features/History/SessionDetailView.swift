@@ -26,6 +26,9 @@ struct SessionDetailView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button { editing = true } label: { Label("Edit", systemImage: "pencil") }
+                        if detail?.healthWorkoutId != nil {
+                            Button { Task { await unlink() } } label: { Label("Unlink Watch workout", systemImage: "applewatch.slash") }
+                        }
                         if let d = detail {
                             ShareLink(item: shareText(d)) { Label("Share", systemImage: "square.and.arrow.up") }
                         }
@@ -61,6 +64,7 @@ struct SessionDetailView: View {
                         Figure(value: "\(d.totalSets)", label: d.totalSets == 1 ? "set" : "sets")
                         Figure(value: Format.volumeFigure(d.totalVolume), label: Format.unit(model.useMetric))
                     }
+                    if d.healthWorkoutId != nil { watchLine(d) }
                     if let notes = d.notes, !notes.isEmpty, !notes.hasPrefix("seed:") {
                         Text(notes).font(.body).foregroundStyle(Color(.label))
                     }
@@ -100,6 +104,33 @@ struct SessionDetailView: View {
             }
         }
         .scrollContentBackground(.hidden)
+    }
+
+    /// What the linked Watch workout measured. The heart stands for Health,
+    /// where the numbers came from.
+    private func watchLine(_ d: SessionDetail) -> some View {
+        let parts = [d.activeCalories.map { "\(Int($0.rounded())) kcal" },
+                     d.avgHeartRate.map { "\(Int($0.rounded())) bpm avg" },
+                     d.maxHeartRate.map { "\(Int($0.rounded())) max" }].compactMap { $0 }
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "heart.fill").foregroundStyle(.pink).font(.footnote).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(parts.isEmpty ? "Linked to a Health workout" : parts.joined(separator: " · "))
+                    .font(.subheadline.weight(.semibold)).monospacedDigit()
+                Text("From \(d.healthSource ?? "Apple Health")").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func unlink() async {
+        guard let d = detail else { return }
+        do {
+            try await model.api.sendIgnoringResult("DELETE", "api/session/\(d.id)/health")
+            HealthSync.shared.markUnlinked(sessionId: d.id)
+            model.historyRevision += 1
+            await load()
+        } catch {}
     }
 
     private func cardioText(_ set: PerformedSet) -> String {
