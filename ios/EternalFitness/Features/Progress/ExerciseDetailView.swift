@@ -72,7 +72,7 @@ struct ExerciseDetailView: View {
                     // Every figure is in the same unit, so it is said once per label the same way.
                     let u = Format.unit(metric)
                     if let e = r.maxOneRepMax { Figure(value: Format.number(e.value, maxFraction: 0), label: "best e1RM, \(u)") }
-                    if let w = r.maxWeight { Figure(value: Format.number(w.value), label: "heaviest, \(u)\(w.reps.map { " × \($0)" } ?? "")") }
+                    if let w = r.maxWeight { Figure(value: Format.number(w.value), label: "heaviest, \(u)" + (w.reps.map { $0 == 1 ? ", 1 rep" : ", \($0) reps" } ?? "")) }
                     if let v = r.maxVolume { Figure(value: Format.volumeFigure(v.value), label: "best volume, \(u)") }
                 }
             }
@@ -164,107 +164,5 @@ struct ExerciseDetailView: View {
         history = model.api.cached(path) ?? history
         do { history = try await model.api.get(path); error = nil }
         catch { if history == nil { self.error = error } }
-    }
-}
-
-struct AchievementsView: View {
-    @Environment(AppModel.self) private var model
-    @State private var payload: AchievementsPayload?
-    @State private var error: Error?
-
-    private static let order = ["workouts_completed", "volume_lifted", "consistency_streak", "personal_records", "unique_exercises",
-                                "workout_hours", "early_bird", "night_owl", "template_mastery", "monthly_warrior",
-                                "total_distance", "cardio_sessions", "cardio_duration"]
-
-    var body: some View {
-        List {
-            if let payload {
-                Section {
-                    HStack {
-                        Figure(value: "\(payload.unlockedCount)", label: "unlocked")
-                        Figure(value: "\(payload.totalCount)", label: "in all")
-                    }
-                    .listRowBackground(Color.clear)
-                }
-                ForEach(Self.order.filter { payload.achievements[$0] != nil } + payload.achievements.keys.filter { !Self.order.contains($0) }.sorted(), id: \.self) { key in
-                    Section(key.replacingOccurrences(of: "_", with: " ").capitalized) {
-                        ForEach(payload.achievements[key] ?? []) { a in
-                            AchievementRow(achievement: a, metric: model.useMetric)
-                                .listRowBackground(Theme.card)
-                        }
-                    }
-                }
-            } else if let error {
-                LoadFailed(error: error, retry: load)
-            } else {
-                ProgressView()
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .background(Theme.background)
-        .navigationTitle("Achievements")
-        .task { await load() }
-    }
-
-    private func load() async {
-        payload = model.api.cached("api/user/achievements") ?? payload
-        do { payload = try await model.api.get("api/user/achievements"); error = nil }
-        catch { if payload == nil { self.error = error } }
-    }
-}
-
-private struct AchievementRow: View {
-    let achievement: AchievementsPayload.Achievement
-    let metric: Bool
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Text(achievement.icon ?? "🏅")
-                .font(.title2)
-                .grayscale(achievement.isUnlocked ? 0 : 1)
-                .opacity(achievement.isUnlocked ? 1 : 0.5)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(achievement.name).font(.body.weight(.semibold))
-                    Text(achievement.tier.capitalized)
-                        .font(.caption2.weight(.bold))
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(tierColor.opacity(0.2), in: .capsule)
-                        // Pale metals on their own tint fall near 2:1; pulled toward the
-                        // label colour they still read as the medal and clear 4.5:1.
-                        .foregroundStyle(tierColor.mix(with: Color(.label), by: 0.45))
-                }
-                Text(metric ? achievement.description : (achievement.imperialDescription ?? achievement.description))
-                    .font(.caption).foregroundStyle(.secondary)
-                if !achievement.isUnlocked, let pct = achievement.progressPercentage {
-                    // A percentage, not "14 of 25": volume goals are stored in one unit
-                    // and described in another, so a count could disagree with the text above.
-                    HStack(spacing: 8) {
-                        ProgressView(value: min(100, pct), total: 100)
-                        Text(Format.percent(min(100, pct) / 100, signed: false))
-                            .font(.caption2.weight(.semibold)).monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            Spacer()
-            if achievement.isUnlocked {
-                Image(systemName: "checkmark.seal.fill").foregroundStyle(Theme.award).accessibilityLabel("Unlocked")
-            }
-        }
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
-    }
-
-    /// Medals keep their own colours, as on the web (TIER_COLORS).
-    private var tierColor: Color {
-        switch achievement.tier {
-        case "bronze": Color(red: 0.80, green: 0.50, blue: 0.20)
-        case "silver": Color(red: 0.60, green: 0.62, blue: 0.66)
-        case "gold": Color(red: 0.85, green: 0.65, blue: 0.10)
-        case "platinum": Color(red: 0.45, green: 0.70, blue: 0.80)
-        default: .purple
-        }
     }
 }

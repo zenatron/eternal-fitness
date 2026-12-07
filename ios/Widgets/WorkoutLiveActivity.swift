@@ -81,7 +81,7 @@ private struct TimerText: View {
             if let end = state.restEndsAt, end > .now {
                 Text(timerInterval: Date.now...end, countsDown: true)
             } else if let origin = state.elapsedOrigin {
-                Text(timerInterval: origin...Date.distantFuture, countsDown: false)
+                Text(origin, style: .timer)
             } else {
                 Text(Duration.seconds(state.pausedElapsed).formatted(.time(pattern: .minuteSecond)))
             }
@@ -91,27 +91,25 @@ private struct TimerText: View {
     }
 }
 
+/// The Lock Screen banner. The system caps it at 160 pt tall and draws nothing
+/// at all when the content overruns badly, so it is three rows: what's next
+/// beside the clock, then the set ticks beside the one button.
 private struct LockScreenView: View {
     let name: String
     let state: WorkoutActivityAttributes.ContentState
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label(name, systemImage: "flame.fill")
-                    .labelStyle(.titleAndIcon)
-                    .lineLimit(1)
-                Spacer()
-                Text("\(state.completedSets) of \(state.totalSets) sets").monospacedDigit()
+            NowBlock(state: state, timerSize: .title, header: "\(state.completedSets) of \(state.totalSets)")
+            HStack(spacing: 12) {
+                SetTicks(done: state.completedSets, total: state.totalSets)
+                ActionRow(state: state, compact: true).fixedSize()
             }
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-
-            NowBlock(state: state, timerSize: .largeTitle)
-            SetTicks(done: state.completedSets, total: state.totalSets)
-            ActionRow(state: state)
         }
-        .padding(16)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -121,15 +119,19 @@ private struct NowBlock: View {
     @Environment(\.ember) private var ember
     let state: WorkoutActivityAttributes.ContentState
     let timerSize: Font.TextStyle
+    /// Set count beside the "Up next" line, where the Lock Screen has no header row.
+    var header: String? = nil
 
     private var resting: Bool { state.restEndsAt.map { $0 > .now } ?? false }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 12) {
             VStack(alignment: .leading, spacing: 1) {
-                Text(resting ? "Resting · up next" : state.currentExercise == nil ? "All sets done" : "Up next")
+                Text([resting ? "Resting · up next" : state.currentExercise == nil ? "All sets done" : "Up next", header]
+                        .compactMap { $0 }.joined(separator: " · "))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(ember)
+                    .monospacedDigit()
                 Text(state.currentExercise ?? "Finish when ready")
                     .font(.title3.weight(.bold))
                     .lineLimit(1)
@@ -186,24 +188,26 @@ private struct SetTicks: View {
 private struct ActionRow: View {
     @Environment(\.ember) private var ember
     let state: WorkoutActivityAttributes.ContentState
+    /// Lock Screen: sized to its label, beside the ticks, instead of filling a row.
+    var compact = false
 
     var body: some View {
         HStack(spacing: 8) {
             if let end = state.restEndsAt, end > .now {
                 Button(intent: AddRestIntent()) {
-                    Label("30s", systemImage: "plus").frame(maxWidth: .infinity)
+                    Label("30s", systemImage: "plus").frame(maxWidth: compact ? nil : .infinity)
                 }
                 .buttonStyle(.bordered)
                 .tint(.primary)
                 Button(intent: SkipRestIntent()) {
-                    Label("Skip rest", systemImage: "forward.end.fill").frame(maxWidth: .infinity)
+                    Label(compact ? "Skip" : "Skip rest", systemImage: "forward.end.fill").frame(maxWidth: compact ? nil : .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(ember)
                 .foregroundStyle(.black)
             } else if state.currentExercise != nil {
                 Button(intent: CompleteNextSetIntent()) {
-                    Label("Done", systemImage: "checkmark").frame(maxWidth: .infinity)
+                    Label("Done", systemImage: "checkmark").frame(maxWidth: compact ? nil : .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(ember)
@@ -212,7 +216,7 @@ private struct ActionRow: View {
             }
         }
         .font(.subheadline.weight(.bold))
-        .controlSize(.large)
+        .controlSize(compact ? .regular : .large)
         .buttonBorderShape(.capsule)
     }
 }

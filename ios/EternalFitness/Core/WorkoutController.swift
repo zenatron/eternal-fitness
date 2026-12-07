@@ -502,8 +502,22 @@ final class WorkoutController {
         editTemplate { $0.moveExercises(fromOffsets: source, toOffset: destination) }
     }
 
+    func moveBlocks(fromOffsets source: IndexSet, toOffset destination: Int) {
+        editTemplate { $0.moveBlocks(fromOffsets: source, toOffset: destination) }
+    }
+
+    func splitSuperset(before exercise: TemplateExercise) {
+        editTemplate { $0.splitSuperset(before: exercise.id) }
+    }
+
     func supersetWithNext(_ exercise: TemplateExercise) {
         editTemplate { $0.supersetWithNext(exercise.id) }
+    }
+
+    /// Supersets with any lift in the workout: the partner (and its own
+    /// superset, if any) moves up or down to sit right after this one.
+    func superset(_ exercise: TemplateExercise, with partner: TemplateExercise) {
+        editTemplate { $0.superset(exercise.id, with: partner.id) }
     }
 
     func removeFromSuperset(_ exercise: TemplateExercise) {
@@ -588,6 +602,11 @@ final class WorkoutController {
         scheduleSync()
         refreshLiveActivity()
     }
+
+    #if DEBUG
+    /// A sample session for the preview harness; never synced.
+    func previewAdopt(_ session: ActiveSession) { setActive(session, dirty: false) }
+    #endif
 
     private func setActive(_ session: ActiveSession, dirty: Bool) {
         var s = session

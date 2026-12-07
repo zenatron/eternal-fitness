@@ -119,6 +119,20 @@ struct FinishSheet: View {
         })
     }
 
+    /// Lift by lift, against last time. Last time comes from the lookup the
+    /// workout screen made when it opened (or when a lift was added), so this
+    /// needs no network and sees the numbers from before today's save.
+    private func recap() -> SessionRecap? {
+        guard let active = model.workout.active else { return nil }
+        let keys = Array(Set(active.template.exercises.map(\.exerciseKey))).sorted()
+        var last = (model.api.cached("api/exercise/last-performance", query: ["keys": keys.joined(separator: ",")]) as LastPerformancePayload?)?.performances ?? [:]
+        for key in keys where last[key] == nil {
+            if let one: LastPerformancePayload = model.api.cached("api/exercise/last-performance", query: ["keys": key]) { last[key] = one.performances[key] }
+        }
+        return SessionRecap.make(from: active, controller: model.workout, metric: model.useMetric,
+                                 lastTime: last, lookup: { model.exercise($0) })
+    }
+
     private func finish() async {
         if queued { dismiss(); onFinished(); return }
         finishing = true
@@ -127,6 +141,7 @@ struct FinishSheet: View {
         model.lastSessionHeat = sessionHeat()
         let t = model.workout.totals
         model.lastSessionTotals = (model.workout.elapsed(), t.done, t.volume)
+        model.lastSessionRecap = recap()
         model.pointsBefore = model.profile?.points
         let result = await model.workout.finish(notes: notes)
         if let template, !template.exercises.isEmpty {

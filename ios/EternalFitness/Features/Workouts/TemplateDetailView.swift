@@ -129,7 +129,7 @@ struct TemplateDetailView: View {
             return parts.isEmpty ? "—" : parts.joined(separator: " · ")
         }
         let reps = set.targetReps?.label ?? "—"
-        if let w = set.targetWeight, w > 0 { return "\(Format.weight(w, metric: model.useMetric)) × \(reps)" }
+        if let w = set.targetWeight, w > 0 { return "\(reps) × \(Format.weight(w, metric: model.useMetric))" }
         return reps == "1" ? "1 rep" : "\(reps) reps"
     }
 

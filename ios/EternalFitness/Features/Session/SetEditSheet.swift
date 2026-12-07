@@ -1,7 +1,9 @@
 import SwiftUI
 
-/// Big steppers for one set, plus the plate breakdown on bar lifts and the
-/// estimated 1RM the numbers would make.
+/// One set, edited between sets with one thumb. The set reads as it does in
+/// the list ("10 × 135 lbs"); reps and weight each slide on a ruler whose
+/// steps suit the number, and effort is asked the way lifters think about
+/// it: how many more reps were there.
 struct SetEditSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -11,61 +13,33 @@ struct SetEditSheet: View {
 
     @AppStorage("barChoices") private var barChoicesRaw = "{}"
 
-    private var set: PerformedSet? {
-        model.workout.performance(for: exercise).sets.first { $0.setId == setId }
-    }
-    private var index: Int {
-        (model.workout.performance(for: exercise).sets.firstIndex { $0.setId == setId } ?? 0) + 1
-    }
+    private var performance: ExercisePerformance { model.workout.performance(for: exercise) }
+    private var set: PerformedSet? { performance.sets.first { $0.setId == setId } }
+    private var index: Int { (performance.sets.firstIndex { $0.setId == setId } ?? 0) + 1 }
     private var library: LibraryExercise? { model.exercise(exercise.exerciseKey) }
     private var cardio: Bool { library?.isCardio ?? (set?.actualReps == nil && set?.actualDuration != nil) }
     private var metric: Bool { model.useMetric }
     /// 100 m, or a tenth of a mile.
     private var distanceStep: Double { metric ? 100 : 160.9344 }
+    /// Last time's matching set, else its first.
+    private var lastSet: LastPerformance.SetValue? {
+        guard let sets = lastTime?.sets, !sets.isEmpty else { return nil }
+        return sets.indices.contains(index - 1) ? sets[index - 1] : sets[0]
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 20) {
+                VStack(spacing: 22) {
                     if let set {
-                        if cardio {
-                            BigStepper(title: "Time", value: Format.clock(seconds: Int(set.actualDuration ?? 0)),
-                                       decrement: { change { $0.actualDuration = max(0, ($0.actualDuration ?? 0) - 30) } },
-                                       increment: { change { $0.actualDuration = ($0.actualDuration ?? 0) + 30 } },
-                                       wheel: WheelSpec(label: "Time", range: 0...10_800, step: 30, current: set.actualDuration ?? 0,
-                                                        display: { Format.clock(seconds: Int($0)) },
-                                                        pick: { v in change { $0.actualDuration = v } }))
-                            BigStepper(title: "Distance", value: Format.distance(meters: set.actualDistance ?? 0, metric: metric),
-                                       decrement: { change { $0.actualDistance = max(0, ($0.actualDistance ?? 0) - distanceStep) } },
-                                       increment: { change { $0.actualDistance = ($0.actualDistance ?? 0) + distanceStep } },
-                                       wheel: WheelSpec(label: "Distance", range: 0...(distanceStep * 300), step: distanceStep,
-                                                        current: set.actualDistance ?? 0,
-                                                        display: { Format.distance(meters: $0, metric: metric) },
-                                                        pick: { v in change { $0.actualDistance = v } }))
-                        } else {
-                            WeightField(weight: set.actualWeight ?? 0, metric: metric) { w in change { $0.actualWeight = w } }
-                            BigStepper(title: "Reps", value: "\(set.actualReps ?? 0)",
-                                       decrement: { change { $0.actualReps = max(0, ($0.actualReps ?? 0) - 1) } },
-                                       increment: { change { $0.actualReps = ($0.actualReps ?? 0) + 1 } },
-                                       wheel: WheelSpec(label: "Reps", range: 0...100, step: 1, current: Double(set.actualReps ?? 0),
-                                                        display: { Format.number($0, maxFraction: 0) },
-                                                        pick: { v in change { $0.actualReps = Int(v) } }))
-                            rpePicker(set)
-                            insights(set)
-                            if library?.barbell ?? false, let w = set.actualWeight, w > 0 {
-                                PlatesView(target: w, metric: metric, barId: barBinding)
-                            }
-                        }
-                        if let last = lastTime, !last.sets.isEmpty {
-                            Text("Last time: " + last.summary(cardio: cardio, metric: metric, limit: 5))
-                                .font(.footnote).foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
+                        if cardio { cardioEditor(set) } else { liftEditor(set) }
                     }
                 }
-                .padding()
+                .padding(.horizontal)
+                .padding(.bottom, 24)
             }
-            .navigationTitle("\(exercise.name) · Set \(index)")
+            .navigationTitle(exercise.name)
+            .navigationSubtitle("Set \(index) of \(performance.sets.count)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
@@ -82,37 +56,61 @@ struct SetEditSheet: View {
         }
     }
 
-    private func change(_ f: (inout PerformedSet) -> Void) {
-        model.workout.update(exercise: exercise, setId: setId, f)
-    }
-
-    private func rpePicker(_ set: PerformedSet) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Effort (RPE)").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-            Picker("Effort", selection: Binding(get: { set.actualRpe ?? 0 }, set: { v in change { $0.actualRpe = v == 0 ? nil : v } })) {
-                Text("—").tag(0.0)
-                ForEach([6.0, 7, 8, 9, 10], id: \.self) { Text(Format.number($0)).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .sensoryFeedback(.selection, trigger: set.actualRpe)
+    @ViewBuilder
+    private func liftEditor(_ set: PerformedSet) -> some View {
+        let weight = set.actualWeight ?? 0
+        let reps = set.actualReps ?? 0
+        SetHero(weight: weight, reps: reps, metric: metric, context: heroContext(set)) { w in change { $0.actualWeight = w } }
+            .padding(.top, 8)
+        Ruler(title: "Reps", value: Double(reps), range: 0...100, spacing: 34,
+              unit: { _ in "reps" }, step: { _ in 1 }, scale: { _ in .init(mid: 0, major: 5) }, labelsEveryTick: true) { r in
+            change { $0.actualReps = Int(r) }
+        }
+        Ruler(title: "Weight", value: weight, range: 0...(metric ? 500 : 1100), spacing: 16,
+              unit: { _ in Format.unit(metric) }, step: { WeightSteps.step(for: $0, metric: metric) },
+              scale: { WeightSteps.scale(for: $0, metric: metric) }) { w in
+            change { $0.actualWeight = w }
+        }
+        EffortChips(rpe: set.actualRpe) { rpe in change { $0.actualRpe = rpe } }
+        if barbell, weight > 0 {
+            PlatesView(target: weight, metric: metric, barId: barBinding)
         }
     }
 
     @ViewBuilder
-    private func insights(_ set: PerformedSet) -> some View {
-        if let w = set.actualWeight, let r = set.actualReps, let e1rm = OneRepMax.estimate(weight: w, reps: r) {
-            let best = lastTime?.sets.compactMap { s in s.weight.flatMap { w in s.reps.flatMap { OneRepMax.estimate(weight: w, reps: $0) } } }.max()
-            let beats = best.map { $0 > 0 && e1rm > $0 } ?? false
-            HStack {
-                Figure(value: Format.weight(e1rm, metric: metric), label: "estimated 1RM")
-                if let best, best > 0 {
-                    Figure(value: Format.percent(e1rm / best - 1), label: "vs last time",
-                           tint: e1rm > best * 1.005 ? Theme.success : .secondary)
-                }
-            }
-            // A firm knock the moment the numbers overtake last time — felt without looking down.
-            .sensoryFeedback(trigger: beats) { old, new in !old && new ? .impact(weight: .heavy) : nil }
+    private func cardioEditor(_ set: PerformedSet) -> some View {
+        BigStepper(title: "Time", value: Format.clock(seconds: Int(set.actualDuration ?? 0)),
+                   decrement: { change { $0.actualDuration = max(0, ($0.actualDuration ?? 0) - 30) } },
+                   increment: { change { $0.actualDuration = ($0.actualDuration ?? 0) + 30 } },
+                   wheel: WheelSpec(label: "Time", range: 0...10_800, step: 30, current: set.actualDuration ?? 0,
+                                    display: { Format.clock(seconds: Int($0)) },
+                                    pick: { v in change { $0.actualDuration = v } }))
+        BigStepper(title: "Distance", value: Format.distance(meters: set.actualDistance ?? 0, metric: metric),
+                   decrement: { change { $0.actualDistance = max(0, ($0.actualDistance ?? 0) - distanceStep) } },
+                   increment: { change { $0.actualDistance = ($0.actualDistance ?? 0) + distanceStep } },
+                   wheel: WheelSpec(label: "Distance", range: 0...(distanceStep * 300), step: distanceStep,
+                                    current: set.actualDistance ?? 0,
+                                    display: { Format.distance(meters: $0, metric: metric) },
+                                    pick: { v in change { $0.actualDistance = v } }))
+        if let last = lastTime, !last.sets.isEmpty {
+            Text("Last time: " + last.summary(cardio: true, metric: metric, limit: 5))
+                .font(.footnote).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private var barbell: Bool { library?.barbell ?? false }
+
+    /// "Last time 135 × 10 · est. 1RM 180 lbs", the 1RM green once it passes last time's best.
+    private func heroContext(_ set: PerformedSet) -> SetHero.Context {
+        let best = lastTime?.sets.compactMap { s in s.weight.flatMap { w in s.reps.flatMap { OneRepMax.estimate(weight: w, reps: $0) } } }.max()
+        let e1rm = set.actualWeight.flatMap { w in set.actualReps.flatMap { OneRepMax.estimate(weight: w, reps: $0) } }
+        let last = lastSet.flatMap { s in s.reps.map { Format.set(weight: s.weight, reps: $0, metric: metric) } }
+        return SetHero.Context(last: last, e1rm: e1rm, beats: (best ?? 0) > 0 && (e1rm ?? 0) > (best ?? 0) * 1.005)
+    }
+
+    private func change(_ f: (inout PerformedSet) -> Void) {
+        model.workout.update(exercise: exercise, setId: setId, f)
     }
 
     private var barBinding: Binding<String> {
@@ -124,6 +122,408 @@ struct SetEditSheet: View {
             map[exercise.exerciseKey] = id
             barChoicesRaw = String(data: (try? JSONEncoder().encode(map)) ?? Data(), encoding: .utf8) ?? "{}"
         }
+    }
+}
+
+/// The set as one line, the way the list writes it: "10 × 135 lbs". Tap the
+/// weight to type it; the figure stays the same size while you do, underlined
+/// so you can see it's taking keys.
+struct SetHero: View {
+    struct Context { var last: String?; var e1rm: Double?; var beats: Bool }
+    let weight: Double
+    let reps: Int
+    let metric: Bool
+    let context: Context
+    let onWeight: (Double) -> Void
+    @State private var typing = false
+    @State private var text = ""
+    @FocusState private var focused: Bool
+    @ScaledMetric(relativeTo: .largeTitle) private var size: CGFloat = 64
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("\(reps)")
+                    .font(.figure(size: size))
+                    .contentTransition(.numericText(value: Double(reps)))
+                    .accessibilityLabel("\(reps) reps")
+                Image(systemName: "multiply")
+                    .font(.system(size: size * 0.32, weight: .heavy))
+                    .foregroundStyle(.tertiary)
+                    // Centred on the figures' cap height, not sat on their baseline.
+                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + size * 0.36 }
+                    .accessibilityHidden(true)
+                weightView
+                Text(Format.unit(metric)).font(.body).foregroundStyle(.secondary)
+            }
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            HStack(spacing: 4) {
+                if let last = context.last { Text("Last time \(last)") }
+                if context.last != nil, context.e1rm != nil { Text("·") }
+                if let e = context.e1rm {
+                    Text("est. 1RM \(Format.weight(e, metric: metric))")
+                        .foregroundStyle(context.beats ? Theme.success : .secondary)
+                }
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
+        }
+        .frame(maxWidth: .infinity)
+        // A firm knock the moment the numbers overtake last time — felt without looking down.
+        .sensoryFeedback(trigger: context.beats) { old, new in !old && new ? .impact(weight: .heavy) : nil }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { focused = false }
+            }
+        }
+    }
+
+    /// The figure is always a Text, so typing can't change its size; an
+    /// invisible field behind it takes the keys.
+    private var weightView: some View {
+        let shown = typing ? text : Format.number(weight, maxFraction: 2)
+        return Text(shown.isEmpty ? "0" : shown)
+            .font(.figure(size: size))
+            .foregroundStyle(weight == 0 || (typing && text.isEmpty) ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color(.label)))
+            .contentTransition(typing ? .identity : .numericText(value: weight))
+            // A caret, like any text field, while it takes keys.
+            .overlay(alignment: .trailing) {
+                if typing { Caret(height: size * 0.72).offset(x: 6) }
+            }
+            .background {
+                TextField("", text: $text)
+                    .keyboardType(.decimalPad)
+                    .focused($focused)
+                    .opacity(0.011)
+                    .frame(width: 1)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(.rect)
+            .onTapGesture {
+                text = weight == 0 ? "" : Format.number(weight, maxFraction: 2)
+                typing = true
+                focused = true
+            }
+            .onChange(of: text) { _, new in
+                guard typing else { return }
+                onWeight(Double(new.replacingOccurrences(of: ",", with: ".")) ?? 0)
+            }
+            // The ruler moved it while the keyboard was up: show the new number.
+            .onChange(of: weight) { _, new in
+                guard typing, Double(text.replacingOccurrences(of: ",", with: ".")) ?? 0 != new else { return }
+                text = Format.number(new, maxFraction: 2)
+            }
+            .onChange(of: focused) { _, on in if !on { typing = false } }
+            .accessibilityElement()
+            .accessibilityLabel("Weight")
+            .accessibilityValue("\(Format.number(weight, maxFraction: 2)) \(Format.unit(metric))")
+            .accessibilityHint("Double-tap to type a weight.")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { text = Format.number(weight, maxFraction: 2); typing = true; focused = true }
+    }
+}
+
+private struct Caret: View {
+    let height: CGFloat
+    @State private var on = true
+    var body: some View {
+        Capsule().fill(.tint).frame(width: 3, height: height)
+            .opacity(on ? 1 : 0)
+            .animation(.easeInOut(duration: 0.5).repeatForever(), value: on)
+            .onAppear { on = false }
+    }
+}
+
+/// A step button you can hold. The whole tile takes the press, and it wins
+/// over the ruler's drag, so a thumb that wobbles doesn't cancel the hold.
+/// Held: a pause, then repeats that get bigger, from one step to two, five,
+/// then ten a tick, about 13 a second.
+private struct HoldButton: View {
+    let symbol: String
+    let label: String
+    let action: (Double) -> Void
+    @State private var task: Task<Void, Never>?
+    /// The newest action. A hold outlives the render it started in, and the
+    /// action from that render would keep stepping from the old value.
+    @State private var latest = Latest()
+    final class Latest { var action: (Double) -> Void = { _ in } }
+
+    var body: some View {
+        let _ = (latest.action = action)
+        Image(systemName: symbol)
+            .font(.headline.weight(.bold))
+            .frame(width: 48, height: 48)
+            .background(Theme.cardRaised.opacity(task == nil ? 1 : 0.6), in: .rect(cornerRadius: 12, style: .continuous))
+            .scaleEffect(task == nil ? 1 : 0.94)
+            .contentShape(.rect)
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in if task == nil { start() } }
+                    .onEnded { _ in task?.cancel(); task = nil }
+            )
+            .animation(.snappy(duration: 0.12), value: task == nil)
+            .accessibilityElement()
+            .accessibilityLabel(label)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { action(1) }
+    }
+
+    private func start() {
+        let latest = latest
+        task = Task {
+            latest.action(1)
+            try? await Task.sleep(for: .milliseconds(380))
+            var n = 0
+            while !Task.isCancelled {
+                n += 1
+                latest.action(n > 28 ? 10 : n > 16 ? 5 : n > 6 ? 2 : 1)
+                try? await Task.sleep(for: .milliseconds(n > 6 ? 75 : 110))
+            }
+        }
+    }
+}
+
+/// How finely weight moves, from the weight itself: half pounds on a 15 lb
+/// raise, five on a 225 squat. Each step is roughly 1–3% of the load, the
+/// smallest change that means anything at that weight. Typing still takes
+/// any number.
+enum WeightSteps {
+    static func step(for weight: Double, metric: Bool) -> Double {
+        if metric {
+            switch weight { case ..<12: 0.5; case ..<40: 1; default: 2.5 }
+        } else {
+            switch weight { case ..<25: 0.5; case ..<80: 1; case ..<150: 2.5; default: 5 }
+        }
+    }
+
+    /// Where the ruler puts its taller marks and numbers for a given step.
+    static func scale(for weight: Double, metric: Bool) -> Ruler.Scale {
+        switch step(for: weight, metric: metric) {
+        case 0.5: .init(mid: 2.5, major: 5)
+        case 1: .init(mid: 0, major: 5)
+        case 2.5: .init(mid: 5, major: 10)
+        default: .init(mid: 0, major: 25)
+        }
+    }
+}
+
+/// A number on a sliding ruler: drag and the marks pass under the needle,
+/// one step per mark, with a click for each. Drag slowly for single steps;
+/// flick faster and each mark is worth more (2×, then 5×), the way a
+/// trackpad speeds the pointer up. The − and + do the same when held.
+struct Ruler: View {
+    struct Scale { var mid: Double; var major: Double }
+    let title: String
+    let value: Double
+    let range: ClosedRange<Double>
+    let spacing: CGFloat
+    let unit: (Double) -> String
+    /// The size of one mark at a value; fixed for the length of a drag.
+    let step: (Double) -> Double
+    let scale: (Double) -> Scale
+    var labelsEveryTick = false
+    let onChange: (Double) -> Void
+
+    /// While dragging: where the drag began, the step it uses, and how far
+    /// it has gone in steps (fractional, so the marks glide).
+    @State private var drag: (base: Double, step: Double, steps: Double, x: CGFloat, at: Date)?
+
+    private var currentStep: Double { drag?.step ?? step(value) }
+    /// What the ruler draws: the drag's exact position, else the value.
+    private var shown: Double {
+        guard let drag else { return value }
+        return min(range.upperBound, max(range.lowerBound, drag.base + drag.steps * drag.step))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            ZStack {
+                ticks
+                    .mask(LinearGradient(stops: [.init(color: .clear, location: 0.1), .init(color: .black, location: 0.3),
+                                                 .init(color: .black, location: 0.7), .init(color: .clear, location: 0.9)],
+                                         startPoint: .leading, endPoint: .trailing))
+                // Over the marks only; the value it points at reads above it.
+                Capsule().fill(.tint).frame(width: 3, height: 30)
+                    .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 8)
+                Text(Format.number(value, maxFraction: 2))
+                    .font(.figure(.title3, weight: .heavy))
+                    .foregroundStyle(.tint)
+                    .monospacedDigit()
+                    .contentTransition(.numericText(value: value))
+                    .frame(maxHeight: .infinity, alignment: .top).padding(.top, 8)
+                HStack {
+                    button("minus", "Less", -1)
+                    Spacer()
+                    button("plus", "More", 1)
+                }
+                .padding(.horizontal, 8)
+            }
+            .frame(height: 80)
+            .background(Theme.card, in: .rect(cornerRadius: 18, style: .continuous))
+            .contentShape(.rect)
+            .gesture(dragGesture)
+            .sensoryFeedback(.selection, trigger: value)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
+            .accessibilityValue("\(Format.number(value, maxFraction: 2)) \(unit(value))")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: move(1, multiplier: 1)
+                case .decrement: move(-1, multiplier: 1)
+                @unknown default: break
+                }
+            }
+        }
+    }
+
+    private var ticks: some View {
+        let step = currentStep
+        let scale = drag.map { _ in self.scale(drag!.base) } ?? self.scale(value)
+        let shown = shown
+        return Canvas { context, size in
+            let mid = size.width / 2
+            let half = Double(size.width / 2 / spacing) + 1
+            let first = Int(((shown / step) - half).rounded(.down))
+            let last = Int(((shown / step) + half).rounded(.up))
+            guard first <= last else { return }
+            let baseline = size.height - 8
+            for k in first...last {
+                let v = Double(k) * step
+                guard range.contains(v) else { continue }
+                let x = mid + CGFloat((v - shown) / step) * spacing
+                let major = Self.on(v, scale.major)
+                let middle = scale.mid > 0 && Self.on(v, scale.mid)
+                let h: CGFloat = major ? 22 : middle ? 15 : 9
+                let rect = CGRect(x: x - 1, y: baseline - h, width: 2, height: h)
+                context.fill(Path(roundedRect: rect, cornerRadius: 1),
+                             with: .color(major ? Color.secondary : Color(.tertiaryLabel)))
+                // Numbers sit on their own row above every mark, and give way
+                // to the value at the needle.
+                if (major || labelsEveryTick) && abs(x - mid) > 30 {
+                    let label = Text(Format.number(v, maxFraction: 2))
+                        .font(.figure(major ? .callout : .footnote, weight: .semibold))
+                        .foregroundStyle(major ? Color.secondary : Color(.tertiaryLabel))
+                    context.draw(label, at: CGPoint(x: x, y: 22))
+                }
+            }
+        }
+    }
+
+    private static func on(_ v: Double, _ every: Double) -> Bool {
+        let r = (v / every).rounded() * every
+        return abs(v - r) < 0.001
+    }
+
+    private var dragGesture: some Gesture {
+        DragGesture(minimumDistance: 2)
+            .onChanged { g in
+                let now = Date.now
+                var d = drag ?? (base: value, step: step(value), steps: 0, x: g.location.x, at: now)
+                let dx = g.location.x - d.x
+                let dt = max(now.timeIntervalSince(d.at), 1 / 240)
+                // Pointer-style acceleration: slow is exact, fast covers ground.
+                let speed = abs(Double(dx) / dt)
+                let multiplier: Double = speed > 1400 ? 5 : speed > 650 ? 2 : 1
+                d.steps -= Double(dx / spacing) * multiplier
+                d.x = g.location.x
+                d.at = now
+                drag = d
+                let next = snap(d.base + d.steps * d.step, to: d.step)
+                if next != value { onChange(next) }
+            }
+            .onEnded { _ in
+                withAnimation(.snappy(duration: 0.2)) { drag = nil }
+            }
+    }
+
+    /// The − and +: one step a tap; held, it repeats and speeds up.
+    private func button(_ symbol: String, _ label: String, _ direction: Double) -> some View {
+        HoldButton(symbol: symbol, label: "\(label) \(title.lowercased())") { multiplier in
+            withAnimation(.snappy(duration: 0.12)) { move(direction, multiplier: multiplier) }
+        }
+    }
+
+    /// To the next mark in that direction, so an odd value lands on the grid first.
+    private func move(_ direction: Double, multiplier: Double) {
+        let s = step(value) * multiplier
+        let onGrid = Self.on(value, s)
+        let next = onGrid ? value + direction * s
+                          : (direction > 0 ? (value / s).rounded(.up) : (value / s).rounded(.down)) * s
+        onChange(min(range.upperBound, max(range.lowerBound, (next * 100).rounded() / 100)))
+    }
+
+    private func snap(_ v: Double, to step: Double) -> Double {
+        let snapped = ((v / step).rounded() * step * 100).rounded() / 100
+        return min(range.upperBound, max(range.lowerBound, snapped))
+    }
+}
+
+/// Effort as reps in reserve: "how many more could you have done?" Stored as
+/// RPE (10 − reps left) so the web and old sets read the same.
+struct EffortChips: View {
+    let rpe: Double?
+    let onChange: (Double?) -> Void
+
+    private static let options: [(label: String, rpe: Double)] = [("0", 10), ("1", 9), ("2", 8), ("3", 7), ("4+", 6)]
+
+    private var help: String {
+        switch rpe {
+        case nil: "Optional. How many more clean reps could you have done?"
+        case let r? where r >= 10: "Nothing left: the next rep would have failed. RPE 10."
+        case let r? where r >= 9: "One more rep was there. RPE 9."
+        case let r? where r >= 8: "Two more in the tank. RPE 8, a typical working set."
+        case let r? where r >= 7: "Three more. RPE 7: solid, still comfortable."
+        default: "Four or more left. RPE 6 or below, warm-up territory."
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Reps left in the tank").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                ForEach(Self.options, id: \.rpe) { o in
+                    let on = rpe.map { Self.bucket($0) == o.rpe } ?? false
+                    Chip(selected: on) { onChange(on ? nil : o.rpe) } label: {
+                        Text(o.label).font(.body.weight(.semibold))
+                    }
+                    .accessibilityLabel(o.label == "4+" ? "4 or more reps left" : "\(o.label) reps left")
+                }
+            }
+            .sensoryFeedback(.selection, trigger: rpe)
+            Text(help)
+                .font(.footnote).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .contentTransition(.opacity)
+        }
+    }
+
+    /// Older sets may hold half points (8.5); they light the chip below.
+    private static func bucket(_ rpe: Double) -> Double { max(6, min(10, rpe.rounded(.down))) }
+}
+
+/// A filled number button: accent when chosen, the raised card otherwise.
+struct Chip<Label: View>: View {
+    @Environment(AppModel.self) private var model
+    let selected: Bool
+    let action: () -> Void
+    @ViewBuilder let label: Label
+
+    var body: some View {
+        Button(action: action) {
+            label
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .foregroundStyle(selected ? model.accent.onAccent : Color(.label))
+                .background(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(Theme.cardRaised),
+                            in: .rect(cornerRadius: 14, style: .continuous))
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -180,102 +580,8 @@ struct BigStepper: View {
     }
 }
 
-/// Weight, with steppers in plate-sized jumps. Tap the number to type an
-/// exact value; hold it to spin a wheel in half-plate steps.
-struct WeightField: View {
-    let weight: Double
-    let metric: Bool
-    let onChange: (Double) -> Void
-    @State private var text = ""
-    @State private var typing = false
-    @State private var spinning = false
-    @FocusState private var focused: Bool
-    @State private var ups = 0
-    @State private var downs = 0
-
-    private var step: Double { metric ? 2.5 : 5 }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Weight (\(Format.unit(metric)))").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-            HStack {
-                button("minus", "Less weight") { downs += 1; onChange(max(0, weight - step)) }
-                center.frame(maxWidth: .infinity, minHeight: 56)
-                button("plus", "More weight") { ups += 1; onChange(weight + step) }
-            }
-            .padding(8)
-            .sensoryFeedback(.increase, trigger: ups)
-            .sensoryFeedback(.decrease, trigger: downs)
-            .sensoryFeedback(.impact(weight: .medium), trigger: spinning) { _, on in on }
-            .background(Theme.cardRaised, in: .rect(cornerRadius: 18, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(.tint, lineWidth: focused || spinning ? 1.5 : 0)
-            }
-        }
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("Done") { focused = false }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var center: some View {
-        if typing {
-            TextField("0", text: $text)
-                .keyboardType(.decimalPad)
-                .multilineTextAlignment(.center)
-                .font(.figure(.largeTitle))
-                .monospacedDigit()
-                .focused($focused)
-                .onAppear { text = weight == 0 ? "" : Format.number(weight, maxFraction: 2); focused = true }
-                .onChange(of: text) { _, new in
-                    guard focused else { return }
-                    onChange(Double(new.replacingOccurrences(of: ",", with: ".")) ?? 0)
-                }
-                .onChange(of: focused) { _, on in if !on { typing = false } }
-                .accessibilityLabel("Weight in \(Format.unit(metric))")
-        } else {
-            Text(Format.number(weight, maxFraction: 2))
-                .font(.figure(.largeTitle))
-                .monospacedDigit()
-                .foregroundStyle(weight == 0 ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color(.label)))
-                .contentTransition(.numericText(value: weight))
-                .frame(maxWidth: .infinity, minHeight: 56)
-                .contentShape(.rect)
-                // One gesture, long press first, so lifting the finger doesn't also open the keyboard.
-                .gesture(
-                    LongPressGesture(minimumDuration: 0.35)
-                        .onEnded { _ in spinning = true }
-                        .exclusively(before: TapGesture().onEnded { typing = true })
-                )
-                .popover(isPresented: $spinning) {
-                    ValueWheel(spec: WheelSpec(label: "Weight (\(Format.unit(metric)))",
-                                               range: 0...(metric ? 500 : 1100), step: step / 2, current: weight,
-                                               display: { Format.number($0, maxFraction: 2) },
-                                               pick: onChange))
-                }
-                .accessibilityLabel("Weight in \(Format.unit(metric))")
-                .accessibilityValue(Format.number(weight, maxFraction: 2))
-                .accessibilityHint("Double-tap to type a weight.")
-                .accessibilityAction(named: "Choose from a list") { spinning = true }
-        }
-    }
-
-    private func button(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
-        Button { focused = false; withAnimation(.snappy(duration: 0.2)) { action() } } label: {
-            Image(systemName: symbol).font(.title2.weight(.bold)).frame(width: 56, height: 56)
-        }
-        .buttonStyle(.bordered)
-        .buttonBorderShape(.circle)
-        .buttonRepeatBehavior(.enabled)
-        .accessibilityLabel(label)
-    }
-}
-
-/// What to load on each side of the bar, drawn as plates to scale.
+/// What to load on each side of the bar, drawn to scale: the sleeve, the
+/// collar, then each plate as tall and thick as the real one.
 struct PlatesView: View {
     let target: Double
     let metric: Bool
@@ -284,45 +590,72 @@ struct PlatesView: View {
     var body: some View {
         let bar = Bar.find(barId)
         let loading = Plates.load(target: target, bar: bar.weight(metric: metric), metric: metric)
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Plates per side").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                Spacer()
-                Picker("Bar", selection: $barId) {
+        VStack(alignment: .leading, spacing: 14) {
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
                     ForEach(Bar.all) { b in
-                        Text(b.id == "none" ? b.name : "\(b.name) (\(Format.weight(b.weight(metric: metric), metric: metric)))").tag(b.id)
+                        let on = b.id == bar.id
+                        Button { barId = b.id } label: {
+                            Text(b.id == "none" ? "No bar" : "\(b.shortName) \(Format.number(b.weight(metric: metric)))")
+                                .font(.footnote.weight(.semibold))
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 34)
+                                .foregroundStyle(on ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                                .background(on ? AnyShapeStyle(.tint.opacity(0.18)) : AnyShapeStyle(Theme.cardRaised), in: .capsule)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }
-                .pickerStyle(.menu)
-                .sensoryFeedback(.selection, trigger: barId)
             }
-            if loading.belowBar {
-                Text("Lighter than the bar.").foregroundStyle(.secondary)
-            } else if loading.perSide.isEmpty {
-                Text("Empty bar.").foregroundStyle(.secondary)
-            } else {
-                HStack(alignment: .center, spacing: 3) {
-                    Rectangle().fill(.secondary).frame(width: 22, height: 8)
-                    Rectangle().fill(.secondary).frame(width: 6, height: 26)
-                    ForEach(Array(loading.perSide.flatMap { p in Array(repeating: p.plate, count: p.count) }.enumerated()), id: \.offset) { _, plate in
-                        let max = metric ? 25.0 : 45.0
-                        RoundedRectangle(cornerRadius: 3, style: .continuous)
-                            .fill(.tint.opacity(0.35 + 0.65 * plate / max))
-                            .frame(width: 14, height: 28 + 52 * plate / max)
-                            .overlay { Text(Format.number(plate)).font(.system(size: 8, weight: .bold)).rotationEffect(.degrees(-90)).fixedSize() }
+            .scrollIndicators(.hidden)
+            .sensoryFeedback(.selection, trigger: barId)
+
+            HStack(spacing: 16) {
+                sleeve(loading)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Each side").font(.caption).foregroundStyle(.secondary)
+                    Text(summary(loading))
+                        .font(.figure(.title2, weight: .semibold))
+                        .monospacedDigit()
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.7)
+                    if !loading.exact && !loading.belowBar {
+                        Text("Closest you can load: \(Format.weight(loading.achieved, metric: metric))")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                .accessibilityHidden(true)
-                Text(loading.perSide.map { "\($0.count) × \(Format.number($0.plate))" }.joined(separator: " + "))
-                    .font(.headline).monospacedDigit()
-                if !loading.exact {
-                    Text("Closest you can load is \(Format.weight(loading.achieved, metric: metric)).")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
+                Spacer(minLength: 0)
             }
+            .accessibilityElement(children: .combine)
         }
         .padding(14)
-        .background(Theme.cardRaised, in: .rect(cornerRadius: 18, style: .continuous))
+        .background(Theme.card, in: .rect(cornerRadius: 18, style: .continuous))
+    }
+
+    private func summary(_ loading: PlateLoading) -> String {
+        if loading.belowBar { return "Lighter than the bar" }
+        if loading.perSide.isEmpty { return "Empty bar" }
+        return loading.perSide.map { ($0.count > 1 ? "\($0.count)×" : "") + Format.number($0.plate) }.joined(separator: " + ")
+    }
+
+    private func sleeve(_ loading: PlateLoading) -> some View {
+        let heaviest = metric ? 25.0 : 45.0
+        let plates = loading.perSide.flatMap { p in Array(repeating: p.plate, count: p.count) }
+        return HStack(spacing: 2) {
+            RoundedRectangle(cornerRadius: 2).fill(Color(.systemGray)).frame(width: 26, height: 8)
+            RoundedRectangle(cornerRadius: 2).fill(Color(.systemGray2)).frame(width: 6, height: 24)
+            ForEach(Array(plates.enumerated()), id: \.offset) { _, plate in
+                let r = plate / heaviest
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .fill(Color(white: 0.22))
+                    .overlay { RoundedRectangle(cornerRadius: 3, style: .continuous).strokeBorder(Color(white: 0.36), lineWidth: 1) }
+                    .frame(width: 6 + 10 * r, height: 22 + 58 * r)
+            }
+            RoundedRectangle(cornerRadius: 2).fill(Color(.systemGray)).frame(width: 18, height: 8)
+        }
+        .frame(height: 80)
+        .accessibilityHidden(true)
     }
 }
 

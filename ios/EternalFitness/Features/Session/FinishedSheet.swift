@@ -2,7 +2,8 @@ import SwiftUI
 
 /// What the workout earned, forged in front of you. A cold billet sits on the
 /// anvil and takes one blow for every set you finished, heating from grey
-/// steel to yellow-white as it goes; the last blow stamps the XP into it, each
+/// steel to yellow-white as it goes. Each blow beats more XP into it, as much
+/// as that stretch of sets earned; the last blow stamps the total home, each
 /// new record is punched in as a hallmark, and it cools while the details come
 /// up beneath. The strikes are your sets, so a big session is a longer, hotter
 /// forging than a short one.
@@ -22,6 +23,8 @@ struct FinishedSheet: View {
     @State private var hit = 0.0
     @State private var shake: CGFloat = 0
     @State private var strikes = 0
+    /// The figure on the metal, climbing blow by blow to the total.
+    @State private var shownXP = 0
     @State private var sparksAt: Date?
     @State private var stamped = false
     @State private var flash = 0.0
@@ -56,6 +59,23 @@ struct FinishedSheet: View {
     private var blows: Int { min(12, max(3, sets)) }
     private var pointsAfter: Int? { model.pointsBefore.map { $0 + Int(target) } }
 
+    /// The XP showing after each blow. The workout's own XP is shared out by
+    /// the volume of the sets each blow stands for, so heavy sets hit harder;
+    /// whatever records and badges add comes on the final stamp.
+    private var climb: [Int] {
+        let base = Double(min(Int(target), Int(result.workoutXP ?? target)))
+        let volumes = model.lastSessionRecap?.marks.map(\.volume) ?? []
+        var weights = Array(repeating: 1.0, count: blows)
+        if volumes.count >= blows, volumes.reduce(0, +) > 0 {
+            weights = (0..<blows).map { j in
+                volumes[(j * volumes.count / blows)..<((j + 1) * volumes.count / blows)].reduce(0, +)
+            }
+        }
+        let total = weights.reduce(0, +)
+        var running = 0.0
+        return weights.map { w in running += w; return Int((base * running / max(total, 1)).rounded()) }
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -72,6 +92,9 @@ struct FinishedSheet: View {
                 .padding(.horizontal)
                 .padding(.bottom, 24)
             }
+            #if DEBUG
+            .defaultScrollAnchor(PreviewHarness.scrollAnchor)
+            #endif
             .background(Theme.background)
             .navigationTitle("Workout saved")
             .navigationBarTitleDisplayMode(.inline)
@@ -79,8 +102,12 @@ struct FinishedSheet: View {
         }
         .environment(\.colorScheme, .dark)
         .task {
-            if !unlocked.isEmpty,
-               let payload: AchievementsPayload = try? await model.api.get("api/user/achievements") {
+            guard !unlocked.isEmpty else { return }
+            let cached: AchievementsPayload? = model.api.cached("api/user/achievements")
+            if let payload = cached {
+                definitions = Dictionary(payload.achievements.values.joined().map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            }
+            if let payload: AchievementsPayload = try? await model.api.get("api/user/achievements") {
                 definitions = Dictionary(payload.achievements.values.joined().map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             }
         }
@@ -109,7 +136,7 @@ struct FinishedSheet: View {
                 .padding(.horizontal, -40)
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
-                Billet(heat: heat, hit: hit, xp: stamped ? Int(target) : nil,
+                Billet(heat: heat, hit: hit, xp: strikes > 0 ? shownXP : nil, stamped: stamped,
                        marks: prs.prefix(marks).map { Self.icon($0.type) })
                     .frame(width: 270, height: 108)
                     .overlay { Sparks(start: sparksAt).padding(-160) }
@@ -180,6 +207,9 @@ struct FinishedSheet: View {
             .padding(.horizontal, 4)
         }
         if !prs.isEmpty { records }
+        if let recap = model.lastSessionRecap, !duplicate {
+            RecapSections(recap: recap, records: Set(prs.map(\.exerciseName)), sessionId: result.session?.id)
+        }
         if !unlocked.isEmpty { achievements }
         if !model.lastSessionHeat.isEmpty { heatCard }
     }
@@ -265,15 +295,15 @@ struct FinishedSheet: View {
 
     private var achievements: some View {
         Card {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 16) {
                 Label(unlocked.count == 1 ? "Achievement unlocked" : "\(unlocked.count) achievements unlocked", systemImage: "rosette")
                     .font(.headline).foregroundStyle(Theme.award)
                 ForEach(unlocked, id: \.self) { id in
                     if let a = definitions[id] {
-                        HStack(spacing: 10) {
-                            Text(a.icon ?? "🏅").font(.title2).accessibilityHidden(true)
+                        HStack(spacing: 14) {
+                            StrikeToken(tier: a.tierValue, size: 48, delay: Double(unlocked.firstIndex(of: id) ?? 0) * 0.45)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("\(a.name) · \(a.tier.capitalized)").font(.body.weight(.semibold))
+                                Text("\(a.name) · \(a.tierValue.name)").font(.body.weight(.semibold))
                                 Text(model.useMetric ? a.description : (a.imperialDescription ?? a.description))
                                     .font(.subheadline).foregroundStyle(.secondary)
                             }
@@ -336,7 +366,10 @@ struct FinishedSheet: View {
                 shake = (i.isMultiple(of: 2) ? 4 : -4) * (0.5 + 0.5 * p)
             }
             haptics?.strike(p)
-            strikes = i
+            withAnimation(.snappy(duration: 0.16)) {
+                strikes = i
+                shownXP = climb[i - 1]
+            }
             sparksAt = .now
             withAnimation(.spring(response: 0.4, dampingFraction: 0.6)) { heat = 0.15 + 0.7 * p }
             try await pause(55)
@@ -349,7 +382,7 @@ struct FinishedSheet: View {
         withAnimation(.easeIn(duration: 0.06)) { hit = 1.5; shake = 8 }
         haptics?.stampAndQuench()
         sparksAt = .now
-        withAnimation(.spring(response: 0.22, dampingFraction: 0.6)) { stamped = true; heat = 1; flash = 0.35 }
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.6)) { stamped = true; shownXP = Int(target); heat = 1; flash = 0.35 }
         try await pause(70)
         withAnimation(.spring(response: 0.45, dampingFraction: 0.4)) { hit = 0; shake = 0 }
         withAnimation(.easeOut(duration: 0.6)) { flash = 0 }
@@ -401,7 +434,7 @@ struct FinishedSheet: View {
     private func finish(animated: Bool) {
         let apply = {
             heat = restingHeat; hit = 0; shake = 0; flash = 0
-            strikes = blows; stamped = true; marks = min(prs.count, 4); settled = true
+            strikes = blows; shownXP = Int(target); stamped = true; marks = min(prs.count, 4); settled = true
             if let before = model.pointsBefore, let after = pointsAfter {
                 shownPoints = after
                 leveledUp = Levels.level(for: after) > Levels.level(for: before)
@@ -421,6 +454,9 @@ private struct Billet: View, Animatable {
     var heat: Double
     var hit: Double
     let xp: Int?
+    /// Struck but not yet stamped, the figure is still soft: shallower, and
+    /// it swells on each blow as the number climbs.
+    let stamped: Bool
     let marks: [String]
 
     var animatableData: AnimatablePair<Double, Double> {
@@ -449,10 +485,12 @@ private struct Billet: View, Animatable {
                 if let xp {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text("+\(xp)").font(.system(size: 58, weight: .black).width(.compressed))
+                            .contentTransition(.numericText(value: Double(xp)))
                         Text("XP").font(.system(size: 22, weight: .black).width(.compressed))
                     }
                     .monospacedDigit()
-                    .foregroundStyle(stampInk)
+                    .foregroundStyle(stampInk.opacity(stamped ? 1 : 0.62))
+                    .scaleEffect(stamped ? 1 : 1 + 0.06 * hit)
                     // Pressed in, not printed on: a lit lower lip on each letter.
                     .shadow(color: .white.opacity(0.28 * (1 - pale)), radius: 0, x: 0, y: 1.2)
                     .lineLimit(1).minimumScaleFactor(0.5)

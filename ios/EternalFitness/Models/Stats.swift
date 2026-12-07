@@ -266,7 +266,7 @@ nonisolated struct LastPerformance: Decodable, Hashable, Sendable {
 }
 
 extension LastPerformance {
-    /// "135 lbs × 8, 135 lbs × 8" for lifts; "20 min · 2.1 mi" for cardio.
+    /// "8 × 135 lbs, 8 × 135 lbs" for lifts; "20 min · 2.1 mi" for cardio.
     func summary(cardio: Bool, metric: Bool, limit: Int = 4) -> String {
         let parts = sets.prefix(limit).map { s in
             if cardio {

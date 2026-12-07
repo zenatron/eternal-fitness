@@ -71,10 +71,51 @@ nonisolated extension TemplateData {
         normaliseSupersets()
     }
 
+    /// Joins `exerciseId` with any other lift, wherever it sits. Members stay
+    /// adjacent, so the partner's block (it alone, or its whole superset) is
+    /// lifted out and dropped right after this lift's block, then linked.
+    mutating func superset(_ exerciseId: String, with partnerId: String) {
+        guard exerciseId != partnerId,
+              exercises.contains(where: { $0.id == exerciseId }),
+              exercises.contains(where: { $0.id == partnerId }) else { return }
+        let mine = superset(containing: exerciseId)?.exercises ?? [exerciseId]
+        guard !mine.contains(partnerId) else { return }
+        let theirs = Set(superset(containing: partnerId)?.exercises ?? [partnerId])
+        let moving = exercises.filter { theirs.contains($0.id) }
+        exercises.removeAll { theirs.contains($0.id) }
+        guard let anchor = exercises.lastIndex(where: { mine.contains($0.id) }) else { return }
+        exercises.insert(contentsOf: moving, at: anchor + 1)
+        supersetWithNext(exercises[anchor].id)
+    }
+
     /// Takes `exerciseId` out of its superset; a superset left with one lift ends.
     mutating func removeFromSuperset(_ exerciseId: String) {
         var groups = supersets
         for g in groups.indices { groups[g].exercises.removeAll { $0 == exerciseId } }
+        supersets = groups
+        normaliseSupersets()
+    }
+
+    /// Moves whole blocks, so a superset travels as one.
+    mutating func moveBlocks(fromOffsets source: IndexSet, toOffset destination: Int) {
+        var b = blocks
+        b.move(fromOffsets: source, toOffset: destination)
+        exercises = b.flatMap { $0 }
+        normaliseSupersets()
+    }
+
+    /// Cuts a superset in two just above `exerciseId`; a side left with one
+    /// lift goes back to being a plain lift.
+    mutating func splitSuperset(before exerciseId: String) {
+        var groups = supersets
+        guard let g = groups.firstIndex(where: { $0.exercises.contains(exerciseId) }),
+              let i = groups[g].exercises.firstIndex(of: exerciseId), i > 0 else { return }
+        let tail = Array(groups[g].exercises[i...])
+        groups[g].exercises = Array(groups[g].exercises[..<i])
+        if tail.count >= 2 {
+            groups.append(Superset(id: "superset-\(Int(Date.now.timeIntervalSince1970 * 1000))", name: "Superset",
+                                   exercises: tail, restBetweenSupersets: groups[g].restBetweenSupersets))
+        }
         supersets = groups
         normaliseSupersets()
     }

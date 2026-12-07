@@ -123,6 +123,11 @@ extension Font {
     static func figure(_ style: Font.TextStyle = .largeTitle, weight: Font.Weight = .heavy) -> Font {
         .system(style, design: .default, weight: weight).width(.compressed)
     }
+
+    /// A fixed point size, for a hero number; pair it with `@ScaledMetric` so it still follows Dynamic Type.
+    static func figure(size: CGFloat, weight: Font.Weight = .heavy) -> Font {
+        .system(size: size, weight: weight).width(.compressed)
+    }
 }
 
 extension UIColor {

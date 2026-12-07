@@ -340,7 +340,7 @@ struct PerformanceEditor: View {
                     HStack(alignment: .firstTextBaseline) {
                         Text(ex.name)
                         Spacer()
-                        Text(cardio ? "minutes" : "\(Format.unit(model.useMetric)) × reps").font(.caption)
+                        Text(cardio ? "minutes" : "reps × \(Format.unit(model.useMetric))").font(.caption)
                     }
                 }
             }
@@ -379,12 +379,12 @@ struct CompactSetEditor: View {
                            placeholder: "0", decimals: false, label: "Minutes, set \(index + 1)",
                            step: 1, fine: 1, range: 0...300, focus: focus)
             } else {
-                NumberCell(value: Binding(get: { set.actualWeight ?? 0 }, set: { set.actualWeight = max(0, $0) }),
-                           placeholder: "—", decimals: true, label: "Weight, set \(index + 1)",
-                           step: metric ? 2.5 : 5, fine: metric ? 1.25 : 2.5, range: 0...(metric ? 500 : 1100), focus: focus)
                 NumberCell(value: Binding(get: { Double(set.actualReps ?? 0) }, set: { set.actualReps = max(0, Int($0)) }),
                            placeholder: "0", decimals: false, label: "Reps, set \(index + 1)",
                            step: 1, fine: 1, range: 0...100, focus: focus)
+                NumberCell(value: Binding(get: { set.actualWeight ?? 0 }, set: { set.actualWeight = max(0, $0) }),
+                           placeholder: "—", decimals: true, label: "Weight, set \(index + 1)",
+                           step: metric ? 2.5 : 5, fine: metric ? 1.25 : 2.5, range: 0...(metric ? 500 : 1100), focus: focus)
             }
         }
     }
@@ -471,6 +471,7 @@ struct LogWorkoutView: View {
             let done = template.exercises.map { ($0.exerciseKey, perf[$0.id]?.sets.filter(\.isDone).count ?? 0) }
             model.lastSessionHeat = model.sessionHeat(done)
             model.pointsBefore = model.profile?.points
+            model.lastSessionRecap = nil
             model.lastSessionTotals = (Double(minutes * 60), done.reduce(0) { $0 + $1.1 },
                                        template.exercises.reduce(0) { $0 + (perf[$1.id]?.totalVolume ?? 0) })
             // A past workout logged after the fact: the Watch's copy of it is

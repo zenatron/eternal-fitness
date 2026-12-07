@@ -27,14 +27,27 @@ struct EternalFitnessApp: App {
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    #if DEBUG
+    @State private var preview = PreviewHarness.screen
+    #endif
 
     var body: some View {
         Group {
+            #if DEBUG
+            if let screen = preview {
+                PreviewRoot(initial: screen) { preview = nil }
+            } else if model.session.isSignedIn && !model.needsSignIn {
+                MainTabs()
+            } else {
+                SignInView()
+            }
+            #else
             if model.session.isSignedIn && !model.needsSignIn {
                 MainTabs()
             } else {
                 SignInView()
             }
+            #endif
         }
         .animation(.default, value: model.session.isSignedIn)
         .onOpenURL { url in

@@ -8,7 +8,7 @@ nonisolated struct WorkoutActivityAttributes: ActivityAttributes, Sendable {
     nonisolated struct ContentState: Codable, Hashable, Sendable {
         /// Name of the exercise with work left, or nil when everything is done.
         var currentExercise: String?
-        /// "135 lbs × 10" for the next set, if there is one.
+        /// "10 × 135 lbs" for the next set, if there is one.
         var nextSet: String?
         var completedSets: Int
         var totalSets: Int

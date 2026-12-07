@@ -95,7 +95,7 @@ enum MetalTier: Int, CaseIterable, Identifiable, Comparable {
 
 // MARK: utils/oneRepMax.ts
 
-enum OneRepMax {
+nonisolated enum OneRepMax {
     static let maxReps = 12
 
     /// Mean of Epley and Brzycki; nil past 12 reps, where both stop meaning much.
@@ -140,6 +140,9 @@ struct Bar: Identifiable, Hashable {
     ]
 
     static func find(_ id: String?) -> Bar { all.first { $0.id == id } ?? all[0] }
+
+    /// The name on a chip, where the weight follows it: "Olympic 45".
+    var shortName: String { name.replacingOccurrences(of: " bar", with: "").replacingOccurrences(of: "-curl", with: "") }
 }
 
 struct PlateLoading {

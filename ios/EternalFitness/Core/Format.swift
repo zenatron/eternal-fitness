@@ -15,7 +15,7 @@ enum Format {
 
     static func set(weight: Double?, reps: Int?, metric: Bool) -> String {
         switch (weight, reps) {
-        case let (w?, r?) where w > 0: "\(Format.weight(w, metric: metric)) × \(r)"
+        case let (w?, r?) where w > 0: "\(r) × \(Format.weight(w, metric: metric))"
         case let (_, r?): Format.count(r, "rep")
         case let (w?, nil): Format.weight(w, metric: metric)
         default: "—"

@@ -19,6 +19,8 @@ final class AppModel {
     var lastSessionHeat: [BodyRegion: RegionRecovery] = [:]
     /// What the finished workout added up to, read before finishing clears it.
     var lastSessionTotals: (seconds: Double, sets: Int, volume: Double)?
+    /// The finished workout lift by lift, against last time; nil for one logged after the fact.
+    var lastSessionRecap: SessionRecap?
     /// XP before the workout was saved, so the results screen can fill the
     /// level bar from where it was rather than from zero.
     var pointsBefore: Int?
@@ -129,6 +131,11 @@ final class AppModel {
         library = list
         libraryByKey = Dictionary(list.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
     }
+
+    #if DEBUG
+    /// Sample library for the preview harness.
+    func previewLibrary(_ list: [LibraryExercise]) { setLibrary(list) }
+    #endif
 
     func exercise(_ key: String) -> LibraryExercise? {
         libraryByKey[key] ?? library.first { $0.name.caseInsensitiveCompare(key) == .orderedSame }

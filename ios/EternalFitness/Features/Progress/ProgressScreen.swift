@@ -686,7 +686,7 @@ private struct RecordRow: View {
     private var details: String {
         var parts: [String] = []
         if lift.records["oneRepMax"] != nil, let w = lift.records["weight"] {
-            parts.append("Heaviest \(Format.number(w.value))\(w.reps.map { " × \($0)" } ?? "")")
+            parts.append("Heaviest " + (w.reps.map { "\($0) × " } ?? "") + Format.number(w.value))
         }
         if let v = lift.records["volume"], headline?.1.hasPrefix("volume") != true {
             parts.append("Best day \(Format.volume(v.value, metric: metric))")
