@@ -171,6 +171,10 @@ struct ActiveWorkoutView: View {
                     editing = SetRef(exerciseId: ex.id, setId: set.setId)
                 }
                 .listRowBackground(Theme.card)
+                .modifier(SetActions(exercise: ex, set: set, setCount: perf.sets.count,
+                                     kind: ex.sets.first { $0.id == set.setId }?.type) {
+                    editing = SetRef(exerciseId: ex.id, setId: set.setId)
+                })
                 .swipeActions(edge: .trailing) {
                     if perf.sets.count > 1 {
                         Button(role: .destructive) { workout.removeSet(from: ex, setId: set.setId) } label: { Label("Delete", systemImage: "trash") }
@@ -314,6 +318,10 @@ struct ActiveWorkoutView: View {
                             }
                             .listRowBackground(Theme.card)
                             .listRowSeparator(i < block.count - 1 ? .hidden : .visible, edges: .bottom)
+                            .modifier(SetActions(exercise: ex, set: set, setCount: perf.sets.count,
+                                                 kind: ex.sets.first { $0.id == set.setId }?.type) {
+                                editing = SetRef(exerciseId: ex.id, setId: set.setId)
+                            })
                             .swipeActions(edge: .trailing) {
                                 if perf.sets.count > 1 {
                                     Button(role: .destructive) { workout.removeSet(from: ex, setId: set.setId) } label: { Label("Delete", systemImage: "trash") }
@@ -498,6 +506,56 @@ struct SyncBadge: View {
     }
 }
 
+/// Touch and hold a set for everything you can do to it.
+struct SetActions: ViewModifier {
+    @Environment(AppModel.self) private var model
+    let exercise: TemplateExercise
+    let set: PerformedSet
+    let setCount: Int
+    let kind: String?
+    let onEdit: () -> Void
+
+    func body(content: Content) -> some View {
+        let workout = model.workout
+        content.contextMenu {
+            Section {
+                Button { workout.toggleComplete(exercise: exercise, setId: set.setId) } label: {
+                    set.completed ? Label("Mark not done", systemImage: "arrow.uturn.backward")
+                                  : Label("Mark done", systemImage: "checkmark.circle")
+                }
+                Button(action: onEdit) { Label("Edit…", systemImage: "slider.horizontal.3") }
+            }
+            Section {
+                Button { withAnimation(.snappy) { workout.duplicateSet(in: exercise, setId: set.setId) } } label: {
+                    Label("Duplicate", systemImage: "plus.square.on.square")
+                }
+                Button { workout.copyToFollowing(in: exercise, setId: set.setId) } label: {
+                    Label("Use for the sets below", systemImage: "arrow.down.to.line")
+                }
+                Picker(selection: Binding(get: { kind ?? "standard" },
+                                          set: { workout.setType($0, in: exercise, setId: set.setId) })) {
+                    Label("Working set", systemImage: "number").tag("standard")
+                    Label("Warm-up", systemImage: "flame").tag("warmup")
+                    Label("Drop set", systemImage: "arrow.down.right").tag("dropset")
+                } label: { Label("Set type", systemImage: "tag") }
+                .pickerStyle(.menu)
+            }
+            Section {
+                if set.isSkipped {
+                    Button { workout.unskip(exercise: exercise, setId: set.setId) } label: { Label("Don't skip", systemImage: "arrow.uturn.backward") }
+                } else if !set.completed {
+                    Button { workout.skip(exercise: exercise, setId: set.setId) } label: { Label("Skip", systemImage: "forward") }
+                }
+                if setCount > 1 {
+                    Button(role: .destructive) { withAnimation(.snappy) { workout.removeSet(from: exercise, setId: set.setId) } } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct SetRow: View {
     let index: Int
     let set: PerformedSet
@@ -618,10 +676,10 @@ struct RestBar: View {
                 .buttonBorderShape(.capsule)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                // Plain Liquid Glass. The bar sits in a safeAreaBar, whose scroll edge
-                // effect keeps what scrolls beneath from competing with the countdown;
-                // an opaque fill here turned the glass into a grey slab.
-                .glassEffect(.regular, in: .rect(cornerRadius: 24, style: .continuous))
+                // Glass tinted with the page's own near-black: clear glass let large
+                // lift names scrolling beneath read through the countdown, and a
+                // grey fill turned it into a slab.
+                .glassEffect(.regular.tint(Theme.background.opacity(0.72)), in: .rect(cornerRadius: 24, style: .continuous))
                 .sensoryFeedback(.selection, trigger: restTaps)
                 .onChange(of: remaining <= 0) { _, done in if done { workout.restFinished() } }
                 // Three soft knocks for the last three seconds: time to pick the bar up, eyes free.

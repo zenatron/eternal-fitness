@@ -50,12 +50,13 @@ struct WorkoutLiveActivity: Widget {
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: .leading, spacing: 10) {
-                        NowBlock(state: state, timerSize: .largeTitle)
+                        NowBlock(state: state, timerSize: .title)
                         SetTicks(done: state.completedSets, total: state.totalSets)
                         ActionRow(state: state)
                     }
                     .padding(.horizontal, 4)
                     .environment(\.ember, ember)
+                    .dynamicTypeSize(...DynamicTypeSize.large)
                 }
             } compactLeading: {
                 Image(systemName: state.restEndsAt != nil ? "timer" : "flame.fill").foregroundStyle(ember)
@@ -91,23 +92,26 @@ private struct TimerText: View {
     }
 }
 
-/// The Lock Screen banner. The system caps it at 160 pt tall and draws nothing
-/// at all when the content overruns badly, so it is three rows: what's next
-/// beside the clock, then the set ticks beside the one button.
+/// The Lock Screen banner. The system caps it at 160 pt tall and, past that,
+/// draws nothing at all: a black box. So it is two rows with room to spare
+/// (about 115 pt at the default text size), and text size is capped where
+/// the rows would still fit: what's next beside the clock, then the set
+/// ticks beside the one button.
 private struct LockScreenView: View {
     let name: String
     let state: WorkoutActivityAttributes.ContentState
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            NowBlock(state: state, timerSize: .title, header: "\(state.completedSets) of \(state.totalSets)")
+        VStack(alignment: .leading, spacing: 10) {
+            NowBlock(state: state, timerSize: .title2, header: "\(state.completedSets) of \(state.totalSets)", compact: true)
             HStack(spacing: 12) {
                 SetTicks(done: state.completedSets, total: state.totalSets)
                 ActionRow(state: state, compact: true).fixedSize()
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .padding(.vertical, 12)
+        .dynamicTypeSize(...DynamicTypeSize.large)
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
     }
@@ -121,6 +125,8 @@ private struct NowBlock: View {
     let timerSize: Font.TextStyle
     /// Set count beside the "Up next" line, where the Lock Screen has no header row.
     var header: String? = nil
+    /// Lock Screen: a smaller name line, to stay well inside the height cap.
+    var compact = false
 
     private var resting: Bool { state.restEndsAt.map { $0 > .now } ?? false }
 
@@ -133,12 +139,12 @@ private struct NowBlock: View {
                     .foregroundStyle(ember)
                     .monospacedDigit()
                 Text(state.currentExercise ?? "Finish when ready")
-                    .font(.title3.weight(.bold))
+                    .font(compact ? .headline : .title3.weight(.bold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 if let next = state.nextSet {
                     Text(next)
-                        .font(.system(.title3, weight: .heavy).width(.compressed))
+                        .font(.system(compact ? .subheadline : .title3, weight: .heavy).width(.compressed))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                         .lineLimit(1)
@@ -216,7 +222,7 @@ private struct ActionRow: View {
             }
         }
         .font(.subheadline.weight(.bold))
-        .controlSize(compact ? .regular : .large)
+        .controlSize(compact ? .small : .regular)
         .buttonBorderShape(.capsule)
     }
 }

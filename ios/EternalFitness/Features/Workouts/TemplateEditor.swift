@@ -623,6 +623,9 @@ struct ExercisePicker: View {
     @State private var query = ""
     @State private var muscle: String?
     @State private var creating = false
+    /// Opening the picker is almost always to type a name, so the search
+    /// field starts focused; a scroll puts the keyboard away for browsing.
+    @FocusState private var searching: Bool
 
     private var muscles: [String] {
         Array(Set(model.library.compactMap(\.muscles.first))).sorted()
@@ -717,6 +720,12 @@ struct ExercisePicker: View {
                 else if results.isEmpty && !canCreate { ContentUnavailableView.search(text: query) }
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Exercise, muscle or equipment")
+            .searchFocused($searching)
+            .scrollDismissesKeyboard(.immediately)
+            .onAppear {
+                // After the sheet has risen, so the keyboard doesn't fight the presentation.
+                Task { try? await Task.sleep(for: .milliseconds(350)); searching = true }
+            }
             .navigationTitle("Add exercise")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

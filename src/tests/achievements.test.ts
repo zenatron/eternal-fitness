@@ -249,9 +249,20 @@ describe('calculateWorkoutXP', () => {
     expect(calculateWorkoutXP({ records: 40 })).toBe(XP_PER_WORKOUT + MAX_XP_RECORDS * XP_PER_RECORD);
   });
 
-  test('no achievement tier is worth more than a month of sessions', () => {
-    for (const pts of Object.values(TIER_POINTS)) expect(pts).toBeLessThanOrEqual(2500);
+  test('tiers rise, and none outweighs the training it takes', () => {
+    // Tiers are difficulty: the top ones take years, so they may pay more than
+    // a month of sessions, but never more than 40 typical ones (15 sets each).
+    const typicalSession = calculateWorkoutXP({ records: 0, completedSets: 15 });
+    const order = ['bronze', 'silver', 'gold', 'platinum', 'diamond', 'legendary', 'mythic', 'eternal'] as const;
+    for (let i = 1; i < order.length; i++) expect(TIER_POINTS[order[i]]).toBeGreaterThan(TIER_POINTS[order[i - 1]]);
+    for (const pts of Object.values(TIER_POINTS)) expect(pts).toBeLessThanOrEqual(40 * typicalSession);
     expect(TIER_POINTS.bronze).toBeLessThanOrEqual(XP_PER_WORKOUT);
+  });
+
+  test('every achievement pays its tier and has a unique id', () => {
+    const ids = new Set(ACHIEVEMENT_DEFINITIONS.map((a) => a.id));
+    expect(ids.size).toBe(ACHIEVEMENT_DEFINITIONS.length);
+    for (const a of ACHIEVEMENT_DEFINITIONS) expect(a.points).toBe(TIER_POINTS[a.tier]);
   });
 
 describe('recordsEarningXP', () => {

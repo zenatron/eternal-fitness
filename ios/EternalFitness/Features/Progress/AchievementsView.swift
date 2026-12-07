@@ -89,7 +89,9 @@ struct AchievementsView: View {
                 + Text("\(earned.formatted()) XP").foregroundStyle(Color(.label)).fontWeight(.semibold)
                 + Text(" from them").foregroundStyle(.secondary))
                 .font(.subheadline)
-            HStack(alignment: .top, spacing: 0) {
+            // Eight tiers in two rows of four: a single row would shrink the
+            // names past reading.
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0, alignment: .top), count: 4), spacing: 16) {
                 ForEach(Tier.allCases, id: \.self) { tier in
                     let count = struck.filter { $0.tier == tier.rawValue }.count
                     VStack(spacing: 6) {
@@ -104,7 +106,6 @@ struct AchievementsView: View {
                             .lineLimit(1).minimumScaleFactor(0.6)
                             .padding(.horizontal, 2)
                     }
-                    .frame(maxWidth: .infinity)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("\(tier.name): \(count)")
                 }
@@ -154,10 +155,10 @@ struct Track: Identifiable, Hashable {
         "personal_records": "Records", "unique_exercises": "Exercises", "workout_hours": "Hours trained",
         "early_bird": "Early bird", "night_owl": "Night owl", "template_mastery": "Same workout",
         "monthly_warrior": "Big month", "total_distance": "Distance", "cardio_sessions": "Cardio",
-        "cardio_duration": "Cardio time",
+        "cardio_duration": "Cardio time", "dedication": "Active weeks",
     ]
     private static let order = ["workouts_completed", "volume_lifted", "consistency_streak", "personal_records", "unique_exercises",
-                                "workout_hours", "early_bird", "night_owl", "template_mastery", "monthly_warrior",
+                                "workout_hours", "dedication", "early_bird", "night_owl", "template_mastery", "monthly_warrior",
                                 "total_distance", "cardio_sessions", "cardio_duration"]
 
     static func all(from payload: AchievementsPayload) -> [Track] {
@@ -227,9 +228,12 @@ private struct TrackRow: View {
                     .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
             }
-            HStack(spacing: 8) {
+            // Up to eight tokens: smaller and closer past six, so the row and its
+            // percentage still fit.
+            let crowded = track.marks.count > 6
+            HStack(spacing: crowded ? 5 : 8) {
                 ForEach(track.marks) { mark in
-                    ForgeToken(tier: mark.tierValue, state: state(mark), size: min(coin, 40))
+                    ForgeToken(tier: mark.tierValue, state: state(mark), size: min(crowded ? coin * 0.84 : coin, crowded ? 32 : 40))
                 }
                 Spacer(minLength: 8)
                 if let next = track.next {

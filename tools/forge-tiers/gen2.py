@@ -13,6 +13,9 @@ PROCESS = [  # face highlight, face mid, face deep, glow
     ("#b8ecff", "#3f86c4", "#0c2238", "#3aa8ff"),   # Billet: quench blue
     ("#ffb59a", "#d83a1f", "#3e0b05", "#ff4a22"),   # Forging: cherry heat under the hammer
     ("#fbf8ff", "#a798e6", "#241d4d", "#9c7cff"),   # Masterwork: tempered, iridescent
+    ("#c8f7e6", "#2fa384", "#072a22", "#2ee0b0"),   # Heirloom: verdigris, the patina of years
+    ("#fffaf0", "#cdb98f", "#3e2f17", "#f3d58a"),   # Relic: old bone and gold leaf
+    ("#4a3486", "#160f2e", "#040209", "#ffb15c"),   # Eternal: a flame in the dark
 ]
 HEAT = [  # the alternative: one heat ladder, dull red to white heat
     ("#e2765a", "#7c2112", "#220704", "#a02a12"),
@@ -37,6 +40,12 @@ CSS = """
 @keyframes tkSpark{0%{opacity:0;transform:translate(0,0)}12%{opacity:1}100%{opacity:0;transform:translate(var(--dx),-34px)}}
 .tk .drip{animation:tkDrip 3.4s ease-in infinite}
 @keyframes tkDrip{0%,55%{opacity:0;transform:translateY(0)}65%{opacity:1}100%{opacity:0;transform:translateY(10px)}}
+.tk .flick{animation:tkFlick 1.4s ease-in-out infinite;transform-origin:50px 76px}
+@keyframes tkFlick{0%,100%{transform:scale(1,1)}25%{transform:scale(.96,1.05)}50%{transform:scale(1.03,.97)}75%{transform:scale(.98,1.04)}}
+.tk .orbit{transform-origin:50px 50px;animation:tkSpin 6s linear infinite}
+.tk .orbit2{transform-origin:50px 50px;animation:tkSpin 9s linear infinite reverse}
+.tk .mote{animation:tkMote 5s linear infinite}
+@keyframes tkMote{0%{opacity:0;transform:translate(0,0)}15%{opacity:.9}100%{opacity:0;transform:translate(var(--dx),-22px)}}
 .tk .sheen{animation:tkSheen 4.5s ease-in-out infinite}
 @keyframes tkSheen{0%,100%{transform:rotate(-30deg) translateY(-60px)}50%{transform:rotate(-30deg) translateY(60px)}}
 @media (prefers-reduced-motion:reduce){.tk *{animation:none!important}}
@@ -108,9 +117,32 @@ def token(tier, state, size, pal=PROCESS, fx=True):
             k = 0.5 + 0.5 * math.cos((a0 + a1) / 2 + 2.3)
             col = mix(mix(deep, mid, .6), hl, k * .55)
             els.append(f'<polygon points="50,50 {50+math.cos(a0)*47.5:.2f},{50+math.sin(a0)*47.5:.2f} {50+math.cos(a1)*47.5:.2f},{50+math.sin(a1)*47.5:.2f}" fill="{hx(col)}" stroke="{hx(deep)}" stroke-width=".5"/>')
-    else:  # temper colours, slowly turning
+    elif tier == 4:  # temper colours, slowly turning
         els.append(wedges(47.5, 40, lambda t: hx(temper(abs(math.sin(t * math.pi * 2)) )), cls="spin" if fx else ""))
         els.append('<circle cx="50" cy="50" r="47.5" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width=".8"/>')
+    elif tier == 5:  # an engraved band of leaves, worn bright where hands held it
+        els.append(f'<circle cx="50" cy="50" r="47.5" fill="{hx(mix(deep, mid, .45))}"/>')
+        for i in range(24):
+            a = i / 24 * math.tau; k = 0.5 + 0.5 * math.cos(a + 2.3)
+            x, y = 50 + math.cos(a) * 44.3, 50 + math.sin(a) * 44.3
+            els.append(f'<ellipse cx="{x:.2f}" cy="{y:.2f}" rx="2.6" ry="1.1" transform="rotate({math.degrees(a)+90+35:.1f} {x:.2f} {y:.2f})" fill="{hx(mix(mid, hl, k*.8))}" opacity="{.5+.5*k:.2f}"/>')
+        els.append(f'<circle class="{"breathe" if fx else ""}" cx="50" cy="50" r="41.8" fill="none" stroke="{hx(hl)}" stroke-width=".8" opacity=".7"/>')
+    elif tier == 6:  # a worn, notched old edge, gold leaf in the cuts
+        pts = []
+        for i in range(40):
+            a = i / 40 * math.tau; r = 47.5 if i % 2 == 0 else 44.6
+            pts.append((50 + math.cos(a) * r, 50 + math.sin(a) * r)); pts.append((50 + math.cos(a + math.tau/40) * r, 50 + math.sin(a + math.tau/40) * r))
+        rg = uid("rr")
+        defs.append(f'<linearGradient id="{rg}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f6dc8e"/><stop offset=".5" stop-color="#b8913f"/><stop offset="1" stop-color="#4a3518"/></linearGradient>')
+        els.append(f'<polygon points="{poly(pts)}" fill="url(#{rg})"/>')
+        els.append('<circle cx="50" cy="50" r="42.2" fill="none" stroke="#f6dc8e" stroke-width=".9"/>')
+    else:  # Eternal: a ring of every heat colour, always turning
+        def spectrum(t):
+            stops = [rgb("#ff3d6e"), rgb("#ff8a3d"), rgb("#ffd36b"), rgb("#7cf0ff"), rgb("#8a6bff"), rgb("#ff3d6e")]
+            x = t * (len(stops) - 1); i = min(int(x), len(stops) - 2)
+            return hx(mix(stops[i], stops[i + 1], x - i))
+        els.append(wedges(47.5, 40.5, spectrum, n=60, cls="spin" if fx else ""))
+        els.append('<circle cx="50" cy="50" r="47.5" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width=".8"/>')
 
     # face
     fc, cl = uid("fc"), uid("cl")
@@ -128,8 +160,15 @@ def token(tier, state, size, pal=PROCESS, fx=True):
     # the piece, struck in relief
     lum = (0.3 * mid[0] + 0.59 * mid[1] + 0.11 * mid[2]) / 255
     relief = mix(mid, deep, .45) if lum > 0.5 else mix(mid, hl, .2)
-    if tier == 3: relief = mix(mid, deep, .3)
-    d, e = piece_body(tier, "relief:" + hx(relief), fitbox=(22, 24, 78, 76)); defs += d
+    if tier == 3: relief = mix(mid, hl, .3)
+    if tier == 6: relief = mix(mid, deep, .5)
+    if tier == 7:
+        d, e = piece_body(7, "earned", fitbox=(24, 22, 76, 78)); defs += d
+        fg = uid("fg")
+        defs.append(f'<filter id="{fg}" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="4"/></filter>')
+        e = [f'<g class="{"flick" if fx else ""}"><g filter="url(#{fg})" opacity=".9">{"".join(e)}</g>{"".join(e)}</g>']
+    else:
+        d, e = piece_body(tier, "relief:" + hx(relief), fitbox=(22, 24, 78, 76)); defs += d
     sd = uid("sd")
     defs.append(f'<filter id="{sd}" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="1.8" stdDeviation="1.3" flood-color="{hx(deep)}" flood-opacity=".9"/></filter>')
     face_fx.append(f'<g filter="url(#{sd})">{"".join(e)}</g>')
@@ -145,11 +184,23 @@ def token(tier, state, size, pal=PROCESS, fx=True):
             face_fx.append(star(66, 38, 3.4, "#e8f8ff", delay=0.2)); face_fx.append(star(34, 62, 2.4, "#e8f8ff", delay=1.4))
         if tier == 4:
             face_fx.append(star(64, 36, 4.2, "#fff", delay=0)); face_fx.append(star(37, 63, 2.6, "#fff", delay=1.2))
+        if tier == 5:  # glints in the patina
+            for i, (x, y) in enumerate([(33, 38), (66, 62), (60, 33)]):
+                face_fx.append(star(x, y, 2.8, "#e9fff7", delay=i * 0.9))
+        if tier == 6:  # dust in the light
+            for i in range(7):
+                x, y = rnd.uniform(28, 72), rnd.uniform(52, 76)
+                face_fx.append(f'<circle class="mote" style="--dx:{rnd.uniform(-6,6):.0f}px;animation-delay:{rnd.uniform(0,5):.2f}s" cx="{x:.1f}" cy="{y:.1f}" r="{rnd.uniform(.5,1):.1f}" fill="#fff6dc"/>')
+            face_fx.append(star(64, 34, 3.4, "#fff3c4", delay=0.4))
         sw = uid("sw")
         defs.append(f'<linearGradient id="{sw}" x1="0" y1="0" x2="1" y2="0"><stop offset=".35" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".5"/><stop offset=".65" stop-color="#fff" stop-opacity="0"/></linearGradient>')
         face_fx.append(f'<rect class="sweep" style="animation-delay:{tier*0.35}s" x="0" y="-20" width="100" height="140" fill="url(#{sw})" transform="skewX(-20)"/>')
     els.append(f'<g clip-path="url(#{cl})">{"".join(face_fx)}</g>')
 
+    if fx and tier == 7:  # embers circling the flame, two directions
+        for cls, n, r in (("orbit", 3, 36), ("orbit2", 2, 30)):
+            dots = "".join(f'<circle cx="{50+math.cos(i/n*math.tau)*r:.1f}" cy="{50+math.sin(i/n*math.tau)*r:.1f}" r="1.2" fill="#ffd27a" style="filter:drop-shadow(0 0 2px #ff8a3d)"/>' for i in range(n))
+            els.append(f'<g class="{cls}">{dots}</g>')
     if fx and tier == 3:  # sparks off the hot rim
         for i in range(9):
             a = rnd.uniform(-2.6, -0.5); x, y = 50 + math.cos(a) * 46, 50 + math.sin(a) * 46

@@ -22,8 +22,8 @@ LIGHT = norm([0.25, 0.62, 0.9])
 VIEW = norm([1, 1, 1])
 def proj(p): x, y, z = p; return ((x - y) * 0.866, (x + y) * 0.5 - z)
 
-TIERS = ["Ore", "Ingot", "Billet", "Forging", "Masterwork"]
-ROMAN = ["I", "II", "III", "IV", "V"]
+TIERS = ["Ore", "Ingot", "Billet", "Forging", "Masterwork", "Heirloom", "Relic", "Eternal"]
+ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"]
 WHAT = ["Dug out of the ground: you've started.", "Smelted and poured into a block.",
         "Rolled into a clean bar, ready to work.", "Under the hammer, taking shape.",
         "Finished, polished, signed."]
@@ -56,6 +56,32 @@ def box(x0, x1, y0, y1, z0, z1, inset=0.0):
     t = [[x0+inset, y0+inset, z1], [x1-inset, y0+inset, z1], [x1-inset, y1-inset, z1], [x0+inset, y1-inset, z1]]
     return prism_faces(b, t)
 
+
+def sweep(path, w, h, normal, closed=False, mat="steel"):
+    """A bar of w x h cross-section swept along a 3D path; `normal` is the
+    axis the h side lies along. Returns parts (faces, centre, mat)."""
+    n = len(path)
+    rings = []
+    for i, p in enumerate(path):
+        a = path[(i - 1) % n] if (closed or i > 0) else p
+        b = path[(i + 1) % n] if (closed or i < n - 1) else p
+        t = norm(sub(b, a))
+        side = norm(cross(t, normal))
+        up = norm(cross(side, t))
+        rings.append([[p[k] + side[k]*w/2*sx + up[k]*h/2*sy for k in range(3)] for sx, sy in ((-1,-1),(1,-1),(1,1),(-1,1))])
+    parts = []
+    last = n if closed else n - 1
+    for i in range(last):
+        r0, r1 = rings[i], rings[(i + 1) % n]
+        faces = [[r0[k], r1[k], r1[(k+1)%4], r0[(k+1)%4]] for k in range(4)]
+        if not closed and i == 0: faces.append(list(reversed(r0)))
+        if not closed and i == last - 1: faces.append(list(r1))
+        parts.append((faces, centroid(r0 + r1), mat))
+    return parts
+
+FORGING_VARIANT = "horseshoe"
+HOLES = []
+
 def model(tier):
     """Returns (list of (faces, center, material, extra)) parts for a tier."""
     rnd = random.Random(7)
@@ -78,6 +104,38 @@ def model(tier):
         b = [[0, 0, 0], [62, 0, 0], [62, 18, 0], [0, 18, 0]]
         t = [[1.5, 1, 18], [60.5, 1, 18], [60.5, 17, 18], [1.5, 17, 18]]
         return [(prism_faces(b, t), [31, 9, 9], "billet")]
+    if tier == 3 and FORGING_VARIANT == "horseshoe":  # Forging: a horseshoe, standing, facing you
+        global HOLES
+        H = norm([1, -1, 0]); D = norm([1, 1, 0])   # screen-across and toward the viewer
+        def at(u, v, d=0): return [H[k]*u + D[k]*d + (v if k == 2 else 0) for k in range(3)]
+        local = []
+        for i in range(25):   # the arch, over the top
+            a = math.pi * (-0.16) + i / 24 * math.pi * 1.32
+            local.append((math.cos(a) * 22, math.sin(a) * 25))
+        local = [(local[0][0] + 1.5, local[0][1] - 9)] + local + [(local[-1][0] - 1.5, local[-1][1] - 9)]
+        path = [at(u, v) for u, v in reversed(local)]
+        HOLES = []
+        for t in (0.2, 0.33, 0.46, 0.54, 0.67, 0.8):
+            a = math.pi * (-0.16) + t * math.pi * 1.32
+            HOLES.append(at(math.cos(a) * 22, math.sin(a) * 25, 3.2))
+        return sweep(path, 10, 6, D)
+    if tier == 3 and FORGING_VARIANT == "links":  # Forging: two forged chain links
+        def link(cx, cy, cz, plane):
+            out = []
+            for i in range(24):
+                a = i / 24 * math.tau
+                x, y = math.cos(a) * 20, math.sin(a) * 11
+                out.append([cx + x, cy + y, cz] if plane == "flat" else [cx + x, cy, cz + y])
+            return out
+        return sweep(link(20, 15, 8, "flat"), 5.5, 5.5, [0, 0, 1], closed=True) + \
+               sweep(link(46, 15, 8, "stand"), 5.5, 5.5, [0, -1, 0], closed=True)
+    if tier == 3 and FORGING_VARIANT == "bent":  # Forging: a bar bent to a right angle
+        pts = [[0, 0, 0], [30, 0, 0]]
+        for i in range(1, 8):
+            a = i / 8 * math.pi / 2
+            pts.append([30 + math.sin(a) * 9, 9 - math.cos(a) * 9, 0])
+        pts += [[39, 9, 0], [39, 50, 0]]
+        return sweep(pts, 11, 11, [0, 0, 1])
     if tier == 3:  # Forging: a bar drawn out to a curling point, hammer-faceted
         parts = []
         segs = 11
@@ -100,7 +158,58 @@ def model(tier):
                 parts.append((faces, c, ("forging", u)))
             prev = ring
         return parts
-    return None  # Masterwork is drawn as a turned object (kettlebell), not a prism
+    if tier == 5:  # Heirloom: a smith's hammer, handed down
+        head = box(0, 40, 0, 16, 18, 34)
+        # a crowned striking face and a tapered peen
+        peen_b = [[40, 2, 20], [52, 5, 23], [52, 11, 23], [40, 14, 20]]
+        handle = []
+        segs = 6
+        prev = None
+        for s_ in range(segs + 1):
+            u = s_ / segs
+            y = 16 + u * 52
+            w = 7 - u * 1.5
+            ring = [[20 - w/2, y, 22 - u * 6], [20 + w/2, y, 22 - u * 6], [20 + w/2, y, 30 - u * 7], [20 - w/2, y, 30 - u * 7]]
+            if prev is not None:
+                faces = []
+                for i in range(4):
+                    j = (i + 1) % 4
+                    faces.append([prev[i], ring[i], ring[j], prev[j]])
+                if s_ == segs: faces.append(list(ring))
+                handle.append((faces, centroid(prev + ring), "handle"))
+            prev = ring
+        peen = []
+        tip = [[54, 7.5, 26], [54, 8.5, 26], [54, 8.5, 31], [54, 7.5, 31]]
+        top = [[40, 2, 34], [40, 14, 34]]
+        pf = [[[40, 2, 18], [54, 7.5, 26], [54, 8.5, 26], [40, 14, 18]],
+              [[40, 14, 18], [54, 8.5, 26], [54, 8.5, 31], [40, 14, 34]],
+              [[40, 2, 34], [40, 14, 34], [54, 8.5, 31], [54, 7.5, 31]],
+              [[40, 2, 18], [40, 2, 34], [54, 7.5, 31], [54, 7.5, 26]],
+              [[54, 7.5, 26], [54, 8.5, 26], [54, 8.5, 31], [54, 7.5, 31]]]
+        return handle + [(head, [20, 8, 26], "head"), (pf, [46, 8, 27], "head")]
+    if tier == 6:  # Relic: an old anvil
+        parts = []
+        parts.append((box(6, 54, 0, 30, 0, 7), [30, 15, 3], "anvil"))          # feet
+        parts.append((box(16, 44, 7, 23, 7, 19, inset=0), [30, 15, 13], "anvil"))   # waist
+        parts.append((box(0, 58, 3, 27, 19, 31), [29, 15, 25], "anvil"))     # body and face
+        # the horn: tapering cone off the front
+        prev = None; segs = 6
+        for s_ in range(segs + 1):
+            u = s_ / segs
+            x = 58 + u * 26
+            w = 24 * (1 - u) ** 1.2 + 1
+            zb = 19 + u * 8; zt = 31
+            ring = [[x, 15 - w/2, zb], [x, 15 + w/2, zb], [x, 15 + w/2, zt], [x, 15 - w/2, zt]]
+            if prev is not None:
+                faces = []
+                for i in range(4):
+                    j = (i + 1) % 4
+                    faces.append([prev[i], ring[i], ring[j], prev[j]])
+                if s_ == segs: faces.append(list(ring))
+                parts.append((faces, centroid(prev + ring), "anvil"))
+            prev = ring
+        return parts
+    return None  # Masterwork (kettlebell) and Eternal (flame) are drawn, not prisms
 
 # ---------------------------------------------------------------- materials
 MAT = {"ore": "#5c4c41", "ingot": "#827c76", "billet": "#4a5866", "forging": "#9a9ea4"}
@@ -149,13 +258,17 @@ def piece_body(tier, mode, fitbox=(4, 12, 96, 88)):
     defs, els = [], []
     if tier == 4:
         return kettlebell(mode, fitbox)
+    if tier == 7:
+        return flame(mode, fitbox)
     parts = model(tier)
     allpts = [proj(p) for faces, _, _ in parts for f in faces for p in f]
     tf, s = fit(allpts, fitbox)
     rnd = random.Random(tier * 31 + 5)
     relief = mode.startswith("relief")
-    for faces, c, mat in parts:
-        for f, k, _ in lit_faces(faces, c):
+    ordered = sorted(((f, k, d, mat) for faces, c, mat in parts for f, k, d in lit_faces(faces, c)), key=lambda t: t[2]) if tier >= 3 else \
+              [(f, k, d, mat) for faces, c, mat in parts for f, k, d in lit_faces(faces, c)]
+    for f, k, _, mat in ordered:
+        if True:
             pts = [tf(proj(p)) for p in f]
             if relief:
                 base = rgb(mode.split(":")[1])
@@ -193,6 +306,11 @@ def piece_body(tier, mode, fitbox=(4, 12, 96, 88)):
                 cx = sum(p[0] for p in pts) / 4; cy = sum(p[1] for p in pts) / 4
                 els.append(f'<ellipse cx="{cx:.1f}" cy="{cy:.1f}" rx="6" ry="3.4" fill="none" stroke="#3a3632" stroke-width="1.1" opacity="0.8"/>'
                            f'<ellipse cx="{cx:.1f}" cy="{cy+0.7:.1f}" rx="6" ry="3.4" fill="none" stroke="#fff" stroke-width="0.6" opacity="0.25"/>')
+    if tier == 3 and FORGING_VARIANT == "horseshoe" and HOLES:   # nail holes along the face
+        hole = "#3b3733" if mode == "cold" else "#000000"
+        for p3 in HOLES:
+            x, y = tf(proj(p3))
+            els.append(f'<rect x="{x-1.1*s:.2f}" y="{y-2.0*s:.2f}" width="{2.2*s:.2f}" height="{4.0*s:.2f}" rx="{1.0*s:.2f}" fill="{hole}" opacity=".7"/>')
     return defs, els
 
 KB = (17, 16, 83, 92)  # natural bounds of the drawing below
@@ -240,6 +358,25 @@ def kettlebell(mode, fitbox):
         defs.append(f'<radialGradient id="{tb}" cx=".5" cy="0" r=".7"><stop offset="0" stop-color="#6a4fa0" stop-opacity=".55"/><stop offset=".5" stop-color="#d9b46a" stop-opacity=".2"/><stop offset="1" stop-color="#d9b46a" stop-opacity="0"/></radialGradient>')
         g.append(f'<ellipse cx="50" cy="63" rx="28" ry="26" fill="url(#{tb})"/>')
     return defs, [f'<g {tr}>{"".join(g)}</g>']
+
+FLAME = "M50,8 C58,22 74,30 74,52 C74,70 63,86 50,86 C37,86 26,70 26,54 C26,42 33,36 36,28 C38,38 42,42 46,44 C44,32 44,20 50,8Z"
+FLAME_IN = "M50,42 C55,50 62,55 62,65 C62,75 56,80 50,80 C44,80 38,75 38,66 C38,59 42,56 44,51 C46,56 48,58 50,58 C49,52 48,47 50,42Z"
+def flame(mode, fitbox):
+    """Eternal: a flame that never goes out."""
+    defs, els = [], []
+    s = min((fitbox[2]-fitbox[0]) / 52, (fitbox[3]-fitbox[1]) / 80)
+    tr = f'transform="translate({(fitbox[0]+fitbox[2])/2 - 50*s:.2f},{(fitbox[1]+fitbox[3])/2 - 47*s:.2f}) scale({s:.4f})"'
+    if mode == "cold":
+        return defs, [f'<g {tr}><path d="{FLAME}" fill="#211f1d" stroke="#3b3733" stroke-width="1.2"/><path d="{FLAME_IN}" fill="none" stroke="#3b3733" stroke-width="1"/></g>']
+    g1, g2 = uid("fl"), uid("fi")
+    if mode.startswith("relief"):
+        base = rgb(mode.split(":")[1])
+        defs.append(f'<linearGradient id="{g1}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{hx(mix(base,[255]*3,.75))}"/><stop offset="1" stop-color="{hx(mix(base,[255]*3,.15))}"/></linearGradient>')
+        defs.append(f'<linearGradient id="{g2}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="{hx(mix(base,[255]*3,.6))}"/></linearGradient>')
+    else:
+        defs.append(f'<linearGradient id="{g1}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe08a"/><stop offset=".6" stop-color="#ff7a2e"/><stop offset="1" stop-color="#c2185b"/></linearGradient>')
+        defs.append(f'<linearGradient id="{g2}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#ffe7a8"/></linearGradient>')
+    return defs, [f'<g {tr}><path d="{FLAME}" fill="url(#{g1})"/><path d="{FLAME_IN}" fill="url(#{g2})"/></g>']
 
 def bbox_of(tier, fitbox=(4, 12, 96, 88)):
     if tier == 4:

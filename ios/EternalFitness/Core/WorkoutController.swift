@@ -440,6 +440,59 @@ final class WorkoutController {
         commit(session)
     }
 
+    /// A copy of a set straight after it, with its numbers, not yet done.
+    func duplicateSet(in exercise: TemplateExercise, setId: String) {
+        guard var session = active else { return }
+        var template = session.template
+        guard let ei = template.exercises.firstIndex(where: { $0.id == exercise.id }),
+              let si = template.exercises[ei].sets.firstIndex(where: { $0.id == setId }) else { return }
+        let newId = "extra-set-\(Int(Date.now.timeIntervalSince1970 * 1000))"
+        var copy = template.exercises[ei].sets[si]
+        copy.id = newId
+        template.exercises[ei].sets.insert(copy, at: si + 1)
+        session.modifiedTemplate = template
+        var perf = session.performance[exercise.id] ?? Self.seed(exercise)
+        let pi = perf.sets.firstIndex { $0.setId == setId }
+        var done = pi.map { perf.sets[$0] } ?? PerformedSet(setId: newId)
+        done.setId = newId
+        done.completed = false
+        done.skipped = false
+        perf.sets.insert(done, at: pi.map { $0 + 1 } ?? perf.sets.count)
+        session.performance[exercise.id] = perf
+        commit(session)
+        refreshLiveActivity()
+    }
+
+    /// Gives every later set that isn't done yet this set's numbers.
+    func copyToFollowing(in exercise: TemplateExercise, setId: String) {
+        guard var session = active, var perf = session.performance[exercise.id],
+              let i = perf.sets.firstIndex(where: { $0.setId == setId }) else { return }
+        let source = perf.sets[i]
+        for j in perf.sets.indices where j > i && !perf.sets[j].isDone {
+            perf.sets[j].actualReps = source.actualReps
+            perf.sets[j].actualWeight = source.actualWeight
+            perf.sets[j].actualDuration = source.actualDuration
+            perf.sets[j].actualDistance = source.actualDistance
+        }
+        session.performance[exercise.id] = perf
+        commit(session)
+        refreshLiveActivity()
+    }
+
+    /// Standard, warm-up or drop set.
+    func setType(_ type: String, in exercise: TemplateExercise, setId: String) {
+        editTemplate { data in
+            guard let ei = data.exercises.firstIndex(where: { $0.id == exercise.id }),
+                  let si = data.exercises[ei].sets.firstIndex(where: { $0.id == setId }) else { return }
+            data.exercises[ei].sets[si].type = type
+        }
+    }
+
+    func unskip(exercise: TemplateExercise, setId: String) {
+        update(exercise: exercise, setId: setId) { $0.skipped = false }
+        refreshLiveActivity()
+    }
+
     func removeSet(from exercise: TemplateExercise, setId: String) {
         guard var session = active else { return }
         var template = session.template

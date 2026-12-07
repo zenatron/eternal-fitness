@@ -2,26 +2,31 @@ import SwiftUI
 
 // MARK: - Tiers
 
-/// Achievement tiers are the stages of making something: ore dug out of the
+/// Achievement tiers are the life of something made: ore dug out of the
 /// ground, smelted into an ingot, rolled into a billet, hammered into a
-/// forging, finished as a masterwork. Ranks are already metals; tiers are what
-/// you do to the metal, so the two never share a name.
+/// forging (a horseshoe), finished as a masterwork, then handed down
+/// (heirloom), surviving the ages (relic), lasting forever (eternal). Ranks
+/// are already metals; tiers are what becomes of the metal, so the two never
+/// share a name. A tier is difficulty: it pays the same XP in every category.
 ///
 /// Raw values are the server's tier keys, kept so stored achievements match.
 enum Tier: String, CaseIterable {
     case ore = "bronze", ingot = "silver", billet = "gold", forging = "platinum", masterwork = "diamond"
+    case heirloom = "legendary", relic = "mythic", eternal = "eternal"
 
     var name: String {
         switch self {
         case .ore: "Ore"; case .ingot: "Ingot"; case .billet: "Billet"
         case .forging: "Forging"; case .masterwork: "Masterwork"
+        case .heirloom: "Heirloom"; case .relic: "Relic"; case .eternal: "Eternal"
         }
     }
 
     var index: Int { Tier.allCases.firstIndex(of: self) ?? 0 }
 
-    /// Each colour is what that stage looks like in a real forge: rust and
-    /// earth, molten amber, quench blue, cherry heat, temper colours.
+    /// Each colour is what that stage looks like: rust and earth, molten
+    /// amber, quench blue, cherry heat, temper colours, verdigris patina,
+    /// old bone and gold leaf, a flame in the dark.
     var palette: (hl: RGB, mid: RGB, deep: RGB, glow: RGB) {
         switch self {
         case .ore: (RGB(0xf2a072), RGB(0xa8502a), RGB(0x2e140a), RGB(0xd2571f))
@@ -29,13 +34,19 @@ enum Tier: String, CaseIterable {
         case .billet: (RGB(0xb8ecff), RGB(0x3f86c4), RGB(0x0c2238), RGB(0x3aa8ff))
         case .forging: (RGB(0xffb59a), RGB(0xd83a1f), RGB(0x3e0b05), RGB(0xff4a22))
         case .masterwork: (RGB(0xfbf8ff), RGB(0xa798e6), RGB(0x241d4d), RGB(0x9c7cff))
+        case .heirloom: (RGB(0xc8f7e6), RGB(0x2fa384), RGB(0x072a22), RGB(0x2ee0b0))
+        case .relic: (RGB(0xfffaf0), RGB(0xcdb98f), RGB(0x3e2f17), RGB(0xf3d58a))
+        case .eternal: (RGB(0x4a3486), RGB(0x160f2e), RGB(0x040209), RGB(0xffb15c))
         }
     }
 
-    var color: Color { palette.glow.mix(palette.hl, 0.15).color }
+    /// Toward the highlight, or white where the face is dark (Eternal).
+    private var light: RGB { palette.hl.luminance > 0.5 ? palette.hl : .white }
+
+    var color: Color { palette.glow.mix(light, 0.15).color }
 
     /// For text: pulled toward the label colour so it clears 4.5:1 on a card.
-    var ink: Color { palette.glow.mix(palette.hl, 0.45).color }
+    var ink: Color { palette.glow.mix(light, 0.45).color }
 }
 
 /// A colour that can be mixed while drawing.
@@ -173,6 +184,7 @@ private struct TokenArt {
         ctx.stroke(circle(41), with: .color(.black.opacity(0.45)), lineWidth: 1.4)
         ctx.stroke(circle(40, CGPoint(x: 50, y: 51)), with: .color(.white.opacity(0.18)), lineWidth: 0.7)
         if tier == .forging { sparks(&ctx) }
+        if tier == .eternal { embers(&ctx) }
     }
 
     private func halo(_ ctx: inout GraphicsContext) {
@@ -231,6 +243,44 @@ private struct TokenArt {
                 ctx.fill(w, with: .color(p.deep.mix(p.mid, 0.6).mix(p.hl, k * 0.55).color))
                 ctx.stroke(w, with: .color(p.deep.color), lineWidth: 0.5)
             }
+        case .heirloom:  // an engraved band of leaves, worn bright where hands held it
+            ctx.fill(circle(47.5), with: .color(p.deep.mix(p.mid, 0.45).color))
+            for i in 0..<24 {
+                let a = Double(i) / 24 * 2 * .pi, k = 0.5 + 0.5 * cos(a + 2.3)
+                var leaf = ctx
+                leaf.translateBy(x: 50 + cos(a) * 44.3, y: 50 + sin(a) * 44.3)
+                leaf.rotate(by: .radians(a + .pi / 2 + 0.61))
+                leaf.fill(Path(ellipseIn: CGRect(x: -2.6, y: -1.1, width: 5.2, height: 2.2)), with: .color(p.mid.mix(p.hl, k * 0.8).color(0.5 + 0.5 * k)))
+            }
+            let breath = phase(3.2).map { 0.35 + 0.65 * (0.5 - 0.5 * cos($0 * 2 * .pi)) } ?? 0.7
+            ctx.stroke(circle(41.8), with: .color(p.hl.color(0.7 * breath)), lineWidth: 0.8)
+        case .relic:  // a worn, notched old edge, gold leaf in the cuts
+            var edge = Path()
+            for i in 0..<40 {
+                let a0 = Double(i) / 40 * 2 * .pi, a1 = Double(i + 1) / 40 * 2 * .pi, r: CGFloat = i % 2 == 0 ? 47.5 : 44.6
+                let p0 = CGPoint(x: 50 + cos(a0) * r, y: 50 + sin(a0) * r), p1 = CGPoint(x: 50 + cos(a1) * r, y: 50 + sin(a1) * r)
+                i == 0 ? edge.move(to: p0) : edge.addLine(to: p0)
+                edge.addLine(to: p1)
+            }
+            edge.closeSubpath()
+            ctx.fill(edge, with: .linearGradient(Gradient(colors: [RGB(0xf6dc8e).color, RGB(0xb8913f).color, RGB(0x4a3518).color]),
+                                                 startPoint: .zero, endPoint: CGPoint(x: 100, y: 100)))
+            ctx.stroke(circle(42.2), with: .color(RGB(0xf6dc8e).color), lineWidth: 0.9)
+        case .eternal:  // a ring of every heat colour, always turning
+            var ring = ctx
+            ring.translateBy(x: 50, y: 50); ring.rotate(by: .degrees((time ?? 0) * 40)); ring.translateBy(x: -50, y: -50)
+            let stops = [RGB(0xff3d6e), RGB(0xff8a3d), RGB(0xffd36b), RGB(0x7cf0ff), RGB(0x8a6bff), RGB(0xff3d6e)]
+            let n = 96
+            for i in 0..<n {
+                let a0 = Double(i) / Double(n) * 2 * .pi, a1 = (Double(i) + 1.06) / Double(n) * 2 * .pi
+                let x = Double(i) / Double(n) * Double(stops.count - 1), j = min(Int(x), stops.count - 2)
+                var w = Path()
+                w.addArc(center: c, radius: 47.5, startAngle: .radians(a0), endAngle: .radians(a1), clockwise: false)
+                w.addArc(center: c, radius: 40.5, startAngle: .radians(a1), endAngle: .radians(a0), clockwise: true)
+                w.closeSubpath()
+                ring.fill(w, with: .color(stops[j].mix(stops[j + 1], x - Double(j)).color))
+            }
+            ctx.stroke(circle(47.5), with: .color(.white.opacity(0.5)), lineWidth: 0.8)
         case .masterwork:  // temper colours, slowly turning
             var ring = ctx
             ring.translateBy(x: 50, y: 50); ring.rotate(by: .degrees((time ?? 0) * 40)); ring.translateBy(x: -50, y: -50)
@@ -293,7 +343,18 @@ private struct TokenArt {
         case .billet:
             twinkle(CGPoint(x: 66, y: 38), r: 3.4, color: RGB(0xe8f8ff), delay: 0.2, &ctx)
             twinkle(CGPoint(x: 34, y: 62), r: 2.4, color: RGB(0xe8f8ff), delay: 1.4, &ctx)
-        case .forging: break
+        case .forging, .eternal: break
+        case .heirloom:  // glints in the patina
+            for (i, pt) in [CGPoint(x: 33, y: 38), CGPoint(x: 66, y: 62), CGPoint(x: 60, y: 33)].enumerated() {
+                twinkle(pt, r: 2.8, color: RGB(0xe9fff7), delay: Double(i) * 0.9, &ctx)
+            }
+        case .relic:  // dust drifting in the light, and a glint of gold
+            for m in Self.motes {
+                guard let t = phase(5, delay: m.delay) else { continue }
+                let o = t < 0.15 ? t / 0.15 * 0.9 : 0.9 * (1 - (t - 0.15) / 0.85)
+                ctx.fill(circle(m.r, CGPoint(x: m.x + m.dx * t, y: m.y - 22 * t)), with: .color(RGB(0xfff6dc).color(o)))
+            }
+            twinkle(CGPoint(x: 64, y: 34), r: 3.4, color: RGB(0xfff3c4), delay: 0.4, &ctx)
         case .masterwork:
             twinkle(CGPoint(x: 64, y: 36), r: 4.2, color: .white, delay: 0, &ctx)
             twinkle(CGPoint(x: 37, y: 63), r: 2.6, color: .white, delay: 1.2, &ctx)
@@ -316,6 +377,21 @@ private struct TokenArt {
         ctx.fill(star, with: .color(color.color(o)))
     }
 
+    /// Embers circling the eternal flame, two rings turning opposite ways.
+    private func embers(_ ctx: inout GraphicsContext) {
+        let t = time ?? 0
+        for (count, r, period, dir) in [(3, 36.0, 6.0, 1.0), (2, 30.0, 9.0, -1.0)] {
+            for i in 0..<count {
+                let a = Double(i) / Double(count) * 2 * .pi + dir * t / period * 2 * .pi
+                let at = CGPoint(x: 50 + cos(a) * r, y: 50 + sin(a) * r)
+                var glow = ctx
+                glow.addFilter(.blur(radius: 1.5 * scale))
+                glow.fill(circle(2.2, at), with: .color(RGB(0xff8a3d).color(0.8)))
+                ctx.fill(circle(1.2, at), with: .color(RGB(0xffd27a).color))
+            }
+        }
+    }
+
     private func sparks(_ ctx: inout GraphicsContext) {
         guard time != nil else { return }
         for s in Self.sparkSeeds {
@@ -331,8 +407,10 @@ private struct TokenArt {
 
     private func piece(_ ctx: inout GraphicsContext, cold: Bool) {
         if tier == .masterwork { kettlebell(&ctx, cold: cold); return }
+        if tier == .eternal { flame(&ctx, cold: cold); return }
         // Relief tone: darker than a bright face, lighter than a dark one.
-        let base = tier == .forging ? p.mid.mix(p.deep, 0.3) : p.mid.luminance > 0.5 ? p.mid.mix(p.deep, 0.45) : p.mid.mix(p.hl, 0.2)
+        let base = tier == .forging ? p.mid.mix(p.hl, 0.3) : tier == .relic ? p.mid.mix(p.deep, 0.5)
+            : p.mid.luminance > 0.5 ? p.mid.mix(p.deep, 0.45) : p.mid.mix(p.hl, 0.2)
         for face in TierPieces.faces[tier.index] {
             var path = Path()
             path.addLines(face.points); path.closeSubpath()
@@ -355,7 +433,67 @@ private struct TokenArt {
                 ctx.stroke(edge, with: .color(.white.opacity(0.10 + 0.25 * k)), style: StrokeStyle(lineWidth: 0.7, lineCap: .round))
             }
         }
+        if tier == .forging {  // the horseshoe's nail holes
+            for hole in TierPieces.forgingHoles {
+                let r = TierPieces.forgingHoleRadius
+                ctx.fill(Path(roundedRect: hole, cornerSize: CGSize(width: r, height: r)),
+                         with: .color(cold ? Color(red: 0.23, green: 0.215, blue: 0.2).opacity(0.7) : .black.opacity(0.7)))
+            }
+        }
     }
+
+    /// Eternal: a flame that never goes out, flickering, lit from inside.
+    private func flame(_ ctx: inout GraphicsContext, cold: Bool) {
+        let s: CGFloat = min(52.0 / 52, 56.0 / 80)
+        var f = ctx
+        f.translateBy(x: 50 - 50 * s, y: 50 - 47 * s)
+        f.scaleBy(x: s, y: s)
+        if let t = phase(1.4), !cold {  // flicker: a slow breathing of height and width
+            let w = sin(t * 2 * .pi), h = sin(t * 4 * .pi + 0.6)
+            f.translateBy(x: 50, y: 86); f.scaleBy(x: 1 + 0.025 * w, y: 1 + 0.04 * h); f.translateBy(x: -50, y: -86)
+        }
+        let outer = Self.flameOuter, inner = Self.flameInner
+        if cold {
+            let line = Color(red: 0.23, green: 0.215, blue: 0.2)
+            f.fill(outer, with: .color(Color(red: 0.13, green: 0.12, blue: 0.11))); f.stroke(outer, with: .color(line), lineWidth: 1.2)
+            f.stroke(inner, with: .color(line), lineWidth: 1)
+            return
+        }
+        let body = GraphicsContext.Shading.linearGradient(Gradient(stops: [.init(color: RGB(0xffe08a).color, location: 0), .init(color: RGB(0xff7a2e).color, location: 0.6),
+                                                                           .init(color: RGB(0xc2185b).color, location: 1)]),
+                                                         startPoint: CGPoint(x: 50, y: 8), endPoint: CGPoint(x: 50, y: 86))
+        var glow = f
+        glow.addFilter(.blur(radius: 4 * scale))
+        glow.opacity = 0.9
+        glow.fill(outer, with: body)
+        f.fill(outer, with: body)
+        f.fill(inner, with: .linearGradient(Gradient(colors: [.white, RGB(0xffe7a8).color]), startPoint: CGPoint(x: 50, y: 42), endPoint: CGPoint(x: 50, y: 80)))
+    }
+
+    private static let flameOuter: Path = {
+        var p = Path()
+        p.move(to: CGPoint(x: 50, y: 8))
+        p.addCurve(to: CGPoint(x: 74, y: 52), control1: CGPoint(x: 58, y: 22), control2: CGPoint(x: 74, y: 30))
+        p.addCurve(to: CGPoint(x: 50, y: 86), control1: CGPoint(x: 74, y: 70), control2: CGPoint(x: 63, y: 86))
+        p.addCurve(to: CGPoint(x: 26, y: 54), control1: CGPoint(x: 37, y: 86), control2: CGPoint(x: 26, y: 70))
+        p.addCurve(to: CGPoint(x: 36, y: 28), control1: CGPoint(x: 26, y: 42), control2: CGPoint(x: 33, y: 36))
+        p.addCurve(to: CGPoint(x: 46, y: 44), control1: CGPoint(x: 38, y: 38), control2: CGPoint(x: 42, y: 42))
+        p.addCurve(to: CGPoint(x: 50, y: 8), control1: CGPoint(x: 44, y: 32), control2: CGPoint(x: 44, y: 20))
+        p.closeSubpath()
+        return p
+    }()
+    private static let flameInner: Path = {
+        var p = Path()
+        p.move(to: CGPoint(x: 50, y: 42))
+        p.addCurve(to: CGPoint(x: 62, y: 65), control1: CGPoint(x: 55, y: 50), control2: CGPoint(x: 62, y: 55))
+        p.addCurve(to: CGPoint(x: 50, y: 80), control1: CGPoint(x: 62, y: 75), control2: CGPoint(x: 56, y: 80))
+        p.addCurve(to: CGPoint(x: 38, y: 66), control1: CGPoint(x: 44, y: 80), control2: CGPoint(x: 38, y: 75))
+        p.addCurve(to: CGPoint(x: 44, y: 51), control1: CGPoint(x: 38, y: 59), control2: CGPoint(x: 42, y: 56))
+        p.addCurve(to: CGPoint(x: 50, y: 58), control1: CGPoint(x: 46, y: 56), control2: CGPoint(x: 48, y: 58))
+        p.addCurve(to: CGPoint(x: 50, y: 42), control1: CGPoint(x: 49, y: 52), control2: CGPoint(x: 48, y: 47))
+        p.closeSubpath()
+        return p
+    }()
 
     /// The masterwork: a kettlebell, the thing you've been making all along.
     private func kettlebell(_ ctx: inout GraphicsContext, cold: Bool) {
@@ -409,6 +547,9 @@ private struct TokenArt {
     }()
     private static let oreFlecks: [(a: Double, d: CGFloat, r: CGFloat)] = {
         var g = Seeded(5); return (0..<10).map { _ in (g.next(0, 2 * .pi), g.next(42.5, 46), g.next(0.5, 1.3)) }
+    }()
+    private static let motes: [(x: CGFloat, y: CGFloat, r: CGFloat, dx: CGFloat, delay: Double)] = {
+        var g = Seeded(61); return (0..<7).map { _ in (g.next(28, 72), g.next(52, 76), g.next(0.5, 1.0), g.next(-6, 6), g.next(0, 5)) }
     }()
     private static let sparkSeeds: [(a: Double, r: CGFloat, dx: CGFloat, delay: Double, color: RGB)] = {
         var g = Seeded(40)
