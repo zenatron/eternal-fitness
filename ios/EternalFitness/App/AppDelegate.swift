@@ -1,8 +1,15 @@
 import UIKit
 import UserNotifications
 
-/// Only here for the APNs callbacks, which SwiftUI has no modifier for.
+/// Here for the APNs callbacks, which SwiftUI has no modifier for, and to
+/// listen for the Watch's workout from the first moment of a launch.
 final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        // Before anything else: a launch may be only to hand over the Watch's workout.
+        WatchWorkoutBridge.shared.activate()
+        return true
+    }
+
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
         Task { await PushRegistration.shared.received(token: hex) }

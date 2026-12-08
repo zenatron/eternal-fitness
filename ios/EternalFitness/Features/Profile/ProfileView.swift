@@ -6,6 +6,7 @@ struct ProfileView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var editing = false
     @State private var health = HealthSync.shared
+    @State private var watch = WatchWorkoutBridge.shared
     @State private var connecting = false
     @State private var savingBody = false
     @State private var confirmSignOut = false
@@ -207,6 +208,9 @@ struct ProfileView: View {
             }
             if health.isEnabled {
                 Toggle("Add cardio from Health", isOn: $health.importsCardio)
+                if watch.hasWatchApp {
+                    Toggle("Start workouts on Apple Watch", isOn: $watch.isEnabled)
+                }
                 NavigationLink("Link Watch workouts") { HealthLinkView() }
             }
         } header: {
@@ -214,6 +218,9 @@ struct ProfileView: View {
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Saves each finished workout to Health, with its time and cardio distance. When the Watch recorded the same workout, Eternal links to it instead: the session gets its calories and heart rate, and Health keeps one workout, not two. Runs, rides and other cardio the Watch records on its own are added as sessions; walks only if you turn them on in Link Watch workouts.")
+                if health.isEnabled && watch.hasWatchApp && watch.isEnabled {
+                    Text("Starting a workout here starts one on your Watch too, so it records heart rate and calories and counts toward your rings. Finishing here saves it.")
+                }
                 if health.isEnabled {
                     if health.writeAccess == .denied {
                         Text("Saving workouts is turned off. Turn on Workouts for Eternal in Settings › Health › Data Access & Devices.")

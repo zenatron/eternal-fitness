@@ -465,7 +465,10 @@ struct WorkoutHeader: View {
                     Text("Paused").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                 }
                 Spacer()
-                SyncBadge(state: workout.syncState)
+                VStack(alignment: .trailing, spacing: 4) {
+                    SyncBadge(state: workout.syncState)
+                    WatchBadge()
+                }
             }
             ProgressView(value: Double(t.done), total: Double(max(t.total, 1)))
                 .tint(model.accent.color)
@@ -503,6 +506,45 @@ struct SyncBadge: View {
         .font(.caption.weight(.medium))
         .foregroundStyle(.secondary)
         .labelStyle(.titleAndIcon)
+    }
+}
+
+/// Whether the Watch is recording alongside. Says nothing when it isn't in
+/// play; offers a retry when it was asked and didn't answer.
+struct WatchBadge: View {
+    @State private var bridge = WatchWorkoutBridge.shared
+
+    var body: some View {
+        Group {
+            switch bridge.status {
+            case .off: EmptyView()
+            case .starting: Label("Starting Watch", systemImage: "applewatch")
+            case .running:
+                if let figures {
+                    Label(figures, systemImage: "applewatch").monospacedDigit()
+                        .accessibilityLabel("From your Watch: \(figures)")
+                } else {
+                    Label("On Watch", systemImage: "applewatch.radiowaves.left.and.right")
+                }
+            case .savedOnWatch: Label("Saved on Watch", systemImage: "applewatch")
+            case .unreachable:
+                Button { Task { await bridge.retry() } } label: {
+                    Label("Watch didn't start · Retry", systemImage: "applewatch.slash")
+                }
+                .buttonStyle(.borderless)
+                .accessibilityHint("Tries again to start the workout on your Apple Watch.")
+            }
+        }
+        .font(.caption.weight(.medium))
+        .foregroundStyle(.secondary)
+        .labelStyle(.titleAndIcon)
+    }
+
+    /// "♥ 128 · 212 kcal" once the Watch has measured something.
+    private var figures: String? {
+        let parts = [bridge.heartRate.map { "♥ \(Int($0.rounded()))" },
+                     bridge.activeCalories.map { "\(Int($0.rounded())) kcal" }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
 

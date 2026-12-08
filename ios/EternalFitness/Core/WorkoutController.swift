@@ -31,6 +31,12 @@ final class WorkoutController {
         /// What to save to Apple Health once the server has the session.
         /// Optional so completions queued by older builds still load.
         var health: HealthWorkoutDraft?
+        /// Set when the Watch was recording this workout: Health then holds
+        /// off writing Eternal's own copy until the Watch's has had time to
+        /// arrive and be linked.
+        var watchKey: String?
+        /// What the Watch saved, when it answered the finish in time.
+        var watchWorkout: WatchWorkoutResult?
     }
 
     enum SyncState: Equatable { case synced, saving, offline, conflict }
@@ -48,6 +54,11 @@ final class WorkoutController {
     /// but did not save it. The workout stays queued either way.
     private(set) var completionProblem: String?
     var lastResult: CompletionResult?
+    /// What the Watch measured for the workout just finished, for the results screen.
+    private(set) var lastWatchWorkout: WatchWorkoutResult?
+    /// When the Live Activity last took new Watch figures; they change every
+    /// few seconds, and the activity has an update budget.
+    private var watchFiguresShownAt = Date.distantPast
 
     var hasUnsentWorkouts: Bool { !pendingCompletions.isEmpty }
 
@@ -160,14 +171,48 @@ final class WorkoutController {
             setActive(session, dirty: true)
             Haptics.start()
             scheduleSync(immediately: true)
+            lastWatchWorkout = nil
             liveActivity.start(name: session.templateName, state: activityState())
+            let key = Self.completionKey(session)
+            Task { await WatchWorkoutBridge.shared.start(key: key, name: session.templateName) }
         } catch APIError.server(let status, _) where status == 409 {
             await reconcile()
             throw StartError.alreadyActive
         }
     }
 
+    /// Identifies a workout from its start: the completion's idempotency key,
+    /// and the key the Watch's workout carries.
+    static func completionKey(_ session: ActiveSession) -> String {
+        "complete:\(session.templateId):\(Int((session.startedAt ?? .now).timeIntervalSince1970 * 1000))"
+    }
+
+    /// Pairs the Watch with the workout already running here: one started on
+    /// the wrist while this one was open, or the Watch turned on mid-workout.
+    func joinWatch() async {
+        guard let active else { return }
+        await WatchWorkoutBridge.shared.start(key: Self.completionKey(active), name: active.templateName)
+        refreshLiveActivity()
+    }
+
+    /// Something asked for on the Watch.
+    func handleWrist(_ action: WatchWorkoutBridge.WristAction) {
+        guard active != nil else { return }
+        switch action {
+        case .completeSet: Task { await completeNextSet() }
+        case .logSet(let setId, let reps, let weight): Task { await logSet(setId: setId, reps: reps, weight: weight) }
+        case .skipRest: skipRest()
+        case .addRest: adjustRest(by: 30)
+        case .pause: if isRunning { togglePause() }
+        case .resume: if !isRunning { togglePause() }
+        case .metrics:
+            if Date.now.timeIntervalSince(watchFiguresShownAt) >= 15 { refreshLiveActivity() }
+            else { pushProgressToWatch() }
+        }
+    }
+
     func discard() async {
+        WatchWorkoutBridge.shared.discard()
         restEndsAt = nil
         let hadSession = active != nil
         clearLocal()
@@ -185,8 +230,12 @@ final class WorkoutController {
         let started = session.startedAt ?? .now
         let duration = Int(elapsed(of: session).rounded())
         let completedAt = Date.now
+        let key = Self.completionKey(session)
+        let watchKey = WatchWorkoutBridge.shared.trackedKey(for: key)
+        let watchWorkout = await WatchWorkoutBridge.shared.finish(key: key)
+        lastWatchWorkout = watchWorkout
         let pending = PendingCompletion(
-            idempotencyKey: "complete:\(session.templateId):\(Int(started.timeIntervalSince1970 * 1000))",
+            idempotencyKey: key,
             duration: duration,
             notes: notes,
             completedAt: completedAt,
@@ -194,7 +243,9 @@ final class WorkoutController {
             startedAt: started,
             snapshot: session,
             health: HealthWorkoutDraft.make(name: session.templateName, start: started, end: completedAt,
-                                            activeSeconds: duration, session: session, lookup: exerciseLookup)
+                                            activeSeconds: duration, session: session, lookup: exerciseLookup),
+            watchKey: watchKey,
+            watchWorkout: watchWorkout
         )
         enqueue(pending)
         restEndsAt = nil
@@ -243,13 +294,18 @@ final class WorkoutController {
             if let id = result.session?.id {
                 // A Watch workout already saved for the same training stands
                 // for this one in Health; writing another would count it twice.
-                let linked = await HealthLinker(api: api).linkIfRecorded(
-                    sessionId: id, start: pending.startedAt, end: pending.completedAt)
+                let linker = HealthLinker(api: api)
+                var linked = false
+                if let watch = pending.watchWorkout { linked = await linker.link(sessionId: id, watch: watch) }
+                if !linked { linked = await linker.linkIfRecorded(sessionId: id, start: pending.startedAt, end: pending.completedAt) }
                 if !linked {
                     let draft = pending.health ?? HealthWorkoutDraft.make(
                         name: pending.workoutName, start: pending.startedAt, end: pending.completedAt,
                         activeSeconds: pending.duration, session: pending.snapshot, lookup: exerciseLookup)
-                    await HealthSync.shared.record(sessionId: id, draft: draft)
+                    // The Watch recorded it but its workout isn't here yet: give
+                    // it a few hours to sync and link before writing our own.
+                    let hold = pending.watchKey != nil ? pending.completedAt.addingTimeInterval(3 * 3600) : nil
+                    await HealthSync.shared.record(sessionId: id, draft: draft, holdUntil: hold)
                 }
             }
             return result
@@ -316,7 +372,9 @@ final class WorkoutController {
         guard var session = active else { return }
         if session.isTimerActive ?? false {
             pauseInPlace(&session)
+            WatchWorkoutBridge.shared.pause()
         } else {
+            WatchWorkoutBridge.shared.resume()
             session.isTimerActive = true
             session.segmentStartedAt = .now
             session.lastPauseTime = nil
@@ -698,6 +756,21 @@ final class WorkoutController {
         await syncNow()
     }
 
+    /// Done on the wrist, with the reps and weight as changed there. A set
+    /// already ticked off (on the phone, in between) is left alone.
+    func logSet(setId: String, reps: Int?, weight: Double?) async {
+        guard let exercise = active?.template.blocks.joined().first(where: { ex in
+                  performance(for: ex).sets.contains { $0.setId == setId } }),
+              let set = performance(for: exercise).sets.first(where: { $0.setId == setId }),
+              !set.completed else { return }
+        update(exercise: exercise, setId: setId) { set in
+            if let reps { set.actualReps = max(0, reps) }
+            if let weight { set.actualWeight = max(0, weight) }
+        }
+        toggleComplete(exercise: exercise, setId: setId)
+        await syncNow()
+    }
+
     func scheduleSync(immediately: Bool = false) {
         syncTask?.cancel()
         syncTask = Task { [weak self] in
@@ -831,13 +904,40 @@ final class WorkoutController {
             totalSets: t.total,
             restEndsAt: restEndsAt,
             elapsedOrigin: paused ? nil : Date.now.addingTimeInterval(-elapsed),
-            pausedElapsed: Int(elapsed)
+            pausedElapsed: Int(elapsed),
+            heartRate: WatchWorkoutBridge.shared.heartRate.map { Int($0.rounded()) },
+            activeCalories: WatchWorkoutBridge.shared.activeCalories.map { Int($0.rounded()) }
         )
     }
 
     func refreshLiveActivity() {
         guard let active else { liveActivity.end(); return }
+        watchFiguresShownAt = .now
         liveActivity.update(name: active.templateName, state: activityState())
+        pushProgressToWatch()
+    }
+
+    /// What the wrist shows: the same as the Live Activity.
+    private func pushProgressToWatch() {
+        guard active != nil else { return }
+        let t = totals
+        var progress = WatchProgress(
+            exercise: nextUp?.exercise.name, detail: nextSetDetail(), done: t.done, total: t.total,
+            restEndsAt: restEndsAt, paused: !isRunning)
+        if let next = nextUp {
+            let sets = performance(for: next.exercise).sets
+            progress.setNumber = (sets.firstIndex { $0.setId == next.set.setId } ?? 0) + 1
+            progress.setCount = sets.count
+            // Reps and weight change on the wrist; a timed set (duration, no reps) doesn't.
+            let timed = (next.set.actualDuration ?? 0) > 0 && (next.set.actualReps ?? 0) == 0
+            if !timed {
+                progress.setId = next.set.setId
+                progress.reps = next.set.actualReps ?? 0
+                progress.weight = (next.set.actualWeight ?? 0) > 0 ? next.set.actualWeight : nil
+                progress.metric = AppModel.useMetricSnapshot
+            }
+        }
+        WatchWorkoutBridge.shared.update(progress: progress)
     }
 }
 

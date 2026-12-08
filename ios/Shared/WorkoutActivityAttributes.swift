@@ -20,6 +20,10 @@ nonisolated struct WorkoutActivityAttributes: ActivityAttributes, Sendable {
         var elapsedOrigin: Date?
         /// Elapsed seconds frozen at the moment of pausing.
         var pausedElapsed: Int
+        /// From the Watch, while it records alongside. Optional so state from
+        /// an older build decodes.
+        var heartRate: Int? = nil
+        var activeCalories: Int? = nil
     }
 
     var workoutName: String

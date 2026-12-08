@@ -12,7 +12,9 @@ final class AppModel {
     let workout: WorkoutController
 
     var profile: Profile?
-    var templates: [WorkoutTemplate] = []
+    var templates: [WorkoutTemplate] = [] {
+        didSet { WatchWorkoutBridge.shared.publish(templates: templates) }
+    }
     var library: [LibraryExercise] = []
     /// The muscles the workout just finished worked, as heat, for the "saved" screen.
     /// Captured before finishing clears the session.
@@ -48,6 +50,8 @@ final class AppModel {
         WorkoutIntentBridge.completeNextSet = { await w.completeNextSet() }
         WorkoutIntentBridge.skipRest = { w.skipRest() }
         WorkoutIntentBridge.addRest = { w.adjustRest(by: $0) }
+        WatchWorkoutBridge.shared.onWristAction = { w.handleWrist($0) }
+        WatchWorkoutBridge.shared.onStartRequest = { [weak self] id in await self?.startFromWatch(templateId: id) ?? "Eternal isn't ready on your iPhone." }
         if let raw = UserDefaults.standard.string(forKey: "accent"), let a = AccentTheme(rawValue: raw) { accent = a }
         api.onUnauthorized = { [weak self] in
             self?.session.signOut()
@@ -90,6 +94,31 @@ final class AppModel {
         Self.useMetricSnapshot = p.useMetric
         // The account's theme wins unless this phone never had one set.
         if let raw = p.accentTheme, let a = AccentTheme(rawValue: raw) { setAccentLocally(a) }
+    }
+
+    /// The Watch started a workout: start the Eternal one to match, or pair
+    /// it with the one already open. Returns why it couldn't, or nil.
+    func startFromWatch(templateId: String?) async -> String? {
+        guard session.isSignedIn else { return "Sign in to Eternal on your iPhone first." }
+        if workout.active == nil { await workout.reconcile() }
+        if workout.active != nil {
+            await workout.joinWatch()
+            return nil
+        }
+        do {
+            if let templateId {
+                if !templates.contains(where: { $0.id == templateId }) { await loadTemplates() }
+                guard let template = templates.first(where: { $0.id == templateId }) else {
+                    return "That template isn't on your iPhone any more."
+                }
+                try await workout.start(template)
+            } else {
+                try await workout.startEmpty()
+            }
+            return nil
+        } catch {
+            return "Your iPhone couldn't start the workout: \(error.localizedDescription)"
+        }
     }
 
     func loadTemplates() async {
@@ -224,6 +253,7 @@ final class AppModel {
 extension WorkoutController {
     /// Drops local workout state without telling the server (sign-out).
     func discardLocalOnly() async {
+        WatchWorkoutBridge.shared.discard()
         Storage.remove(Storage.activeFile)
         Storage.remove(Storage.dirtyFile)
         Storage.remove(Storage.pendingFile)

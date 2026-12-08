@@ -206,6 +206,16 @@ struct FinishedSheet: View {
             }
             .padding(.horizontal, 4)
         }
+        if let watch = model.workout.lastWatchWorkout, watch.activeCalories != nil || watch.avgHeartRate != nil {
+            HStack {
+                if let kcal = watch.activeCalories { Figure(value: "\(Int(kcal.rounded()))", label: "kcal") }
+                if let avg = watch.avgHeartRate { Figure(value: "\(Int(avg.rounded()))", label: "avg bpm") }
+                if let max = watch.maxHeartRate { Figure(value: "\(Int(max.rounded()))", label: "max bpm") }
+            }
+            .padding(.horizontal, 4)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("From Apple Watch")
+        }
         if !prs.isEmpty { records }
         if let recap = model.lastSessionRecap, !duplicate {
             RecapSections(recap: recap, records: Set(prs.map(\.exerciseName)), sessionId: result.session?.id)

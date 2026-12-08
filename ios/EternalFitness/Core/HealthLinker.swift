@@ -167,6 +167,18 @@ struct HealthLinker {
                                          body: Payload(completedAt: min(w.end, .now), duration: max(60, Int(w.moving.rounded()))))
     }
 
+    /// Right after a finish: links the workout the Watch recorded alongside it,
+    /// from the totals it sent, without waiting for Health to sync it across.
+    func link(sessionId: String, watch r: WatchWorkoutResult) async -> Bool {
+        guard health.isEnabled, let id = UUID(uuidString: r.workoutId) else { return false }
+        if health.isLinked(session: sessionId) { return true }
+        let workout = ExternalWorkout(id: id, activity: .traditionalStrengthTraining, start: r.start, end: r.end,
+                                      source: "Apple Watch", distanceMeters: nil,
+                                      activeCalories: r.activeCalories, avgHeartRate: r.avgHeartRate,
+                                      maxHeartRate: r.maxHeartRate, activeDuration: r.activeSeconds, indoor: true)
+        return ((try? await link([(sessionId, workout)]))?.linked ?? 0) > 0
+    }
+
     /// Right after a finish: links the Watch workout if it is already saved.
     /// Usually it isn't yet (the Watch is stopped after the phone), and the
     /// next `reconcileRecent` picks it up.

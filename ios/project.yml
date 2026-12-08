@@ -3,6 +3,7 @@ options:
   bundleIdPrefix: com.eternalfitness
   deploymentTarget:
     iOS: "26.1"
+    watchOS: "26.1"
   createIntermediateGroups: true
 settings:
   base:
@@ -10,7 +11,7 @@ settings:
     SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
     SWIFT_APPROACHABLE_CONCURRENCY: YES
     MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "10"
+    CURRENT_PROJECT_VERSION: "11"
     DEVELOPMENT_TEAM: 9SQM8226ZH
     CODE_SIGN_STYLE: Automatic
 targets:
@@ -20,6 +21,7 @@ targets:
     sources:
       - path: EternalFitness
       - path: Shared
+      - path: WatchShared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.eternalfitness.app
@@ -39,6 +41,7 @@ targets:
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
     dependencies:
       - target: EternalFitnessWidgets
+      - target: EternalFitnessWatch
   EternalFitnessWidgets:
     type: app-extension
     platform: iOS
@@ -60,3 +63,30 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+  EternalFitnessWatch:
+    type: application
+    platform: watchOS
+    sources:
+      - path: Watch
+      - path: WatchShared
+      - path: EternalFitness/AppIcon.icon
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.eternalfitness.app.watchkitapp
+        PRODUCT_NAME: EternalFitnessWatch
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_ENTITLEMENTS: Watch/EternalFitnessWatch.entitlements
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Eternal
+        INFOPLIST_KEY_WKApplication: YES
+        INFOPLIST_KEY_WKCompanionAppBundleIdentifier: com.eternalfitness.app
+        INFOPLIST_KEY_NSHealthShareUsageDescription: Eternal reads your heart rate and calories during a workout you start from the iPhone app.
+        INFOPLIST_KEY_NSHealthUpdateUsageDescription: Eternal saves the workouts you start from the iPhone app to Health, with their heart rate and calories.
+        SKIP_INSTALL: YES
+    info:
+      path: Watch/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        WKBackgroundModes:
+          - workout-processing

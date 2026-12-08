@@ -433,6 +433,8 @@ final class HealthSync {
     nonisolated private struct PendingWrite: Codable, Sendable {
         var sessionId: String
         var draft: HealthWorkoutDraft
+        /// Not written before this: a Watch workout for it may still arrive.
+        var notBefore: Date?
     }
 
     private static var pendingFile: URL { Storage.directory.appending(path: "health-pending.json") }
@@ -445,12 +447,12 @@ final class HealthSync {
     /// Records a workout the server has accepted. Called for every successful
     /// completion, including queued ones and replays of one already sent;
     /// the session id makes repeats a no-op.
-    func record(sessionId: String, draft: HealthWorkoutDraft) async {
+    func record(sessionId: String, draft: HealthWorkoutDraft, holdUntil: Date? = nil) async {
         // A linked session is already in Health, as the Watch's workout.
         guard isEnabled, isAvailable, !written.contains(sessionId), !isLinked(session: sessionId) else { return }
         var queue = Storage.load([PendingWrite].self, from: Self.pendingFile) ?? []
         if !queue.contains(where: { $0.sessionId == sessionId }) {
-            queue.append(PendingWrite(sessionId: sessionId, draft: draft))
+            queue.append(PendingWrite(sessionId: sessionId, draft: draft, notBefore: holdUntil))
             Storage.save(queue, to: Self.pendingFile)
         }
         await flush()
@@ -468,6 +470,7 @@ final class HealthSync {
         guard store.authorizationStatus(for: HKObjectType.workoutType()) == .sharingAuthorized else { return }
         var remaining: [PendingWrite] = []
         for item in queue where !written.contains(item.sessionId) && !isLinked(session: item.sessionId) {
+            if let hold = item.notBefore, hold > .now { remaining.append(item); continue }
             if await save(item) { written.insert(item.sessionId) } else { remaining.append(item) }
         }
         queue = remaining

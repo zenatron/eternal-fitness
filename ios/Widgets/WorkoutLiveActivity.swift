@@ -42,7 +42,7 @@ struct WorkoutLiveActivity: Widget {
                         .padding(.leading, 4)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    Text("\(state.completedSets) of \(state.totalSets)")
+                    Text(["\(state.completedSets) of \(state.totalSets)", state.heartRate.map { "♥︎ \($0)" }].compactMap { $0 }.joined(separator: " · "))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
@@ -70,6 +70,14 @@ struct WorkoutLiveActivity: Widget {
             .widgetURL(URL(string: "eternalfitness://workout"))
             .keylineTint(ember)
         }
+    }
+}
+
+private extension WorkoutActivityAttributes.ContentState {
+    /// "♥︎ 128 · 212 kcal" while the Watch records alongside.
+    var watchFigures: String? {
+        let parts = [heartRate.map { "♥︎ \($0)" }, activeCalories.map { "\($0) kcal" }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
 
@@ -103,7 +111,9 @@ private struct LockScreenView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            NowBlock(state: state, timerSize: .title2, header: "\(state.completedSets) of \(state.totalSets)", compact: true)
+            NowBlock(state: state, timerSize: .title2,
+                     header: ["\(state.completedSets) of \(state.totalSets)", state.watchFigures].compactMap { $0 }.joined(separator: " · "),
+                     compact: true)
             HStack(spacing: 12) {
                 SetTicks(done: state.completedSets, total: state.totalSets)
                 ActionRow(state: state, compact: true).fixedSize()
@@ -138,6 +148,7 @@ private struct NowBlock: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(ember)
                     .monospacedDigit()
+                    .lineLimit(1)
                 Text(state.currentExercise ?? "Finish when ready")
                     .font(compact ? .headline : .title3.weight(.bold))
                     .lineLimit(1)

@@ -293,11 +293,7 @@ private struct HoldButton: View {
 /// any number.
 enum WeightSteps {
     static func step(for weight: Double, metric: Bool) -> Double {
-        if metric {
-            switch weight { case ..<12: 0.5; case ..<40: 1; default: 2.5 }
-        } else {
-            switch weight { case ..<25: 0.5; case ..<80: 1; case ..<150: 2.5; default: 5 }
-        }
+        WeightStep.step(for: weight, metric: metric)
     }
 
     /// Where the ruler puts its taller marks and numbers for a given step.
