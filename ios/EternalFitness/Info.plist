@@ -10,7 +10,6 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>
-		<string>workout-processing</string>
 	</array>
 </dict>
 </plist>
