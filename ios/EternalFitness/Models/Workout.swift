@@ -223,6 +223,7 @@ nonisolated struct SessionSummary: Decodable, Hashable, Identifiable, Sendable {
     var healthWorkoutId: String?
     var healthSource: String?
     var activeCalories: Double?
+    var healthMetrics: HealthLinker.MetricsPayload?
 
     var title: String { workoutTemplate?.name ?? snapshotName ?? "Quick workout" }
 }
@@ -255,6 +256,8 @@ nonisolated struct SessionDetail: Decodable, Hashable, Identifiable, Sendable {
     var activeCalories: Double?
     var avgHeartRate: Double?
     var maxHeartRate: Double?
+    /// The linked workout's distance, climb, cadence and power, for cardio.
+    var healthMetrics: HealthLinker.MetricsPayload?
 
     var title: String { workoutTemplate?.name ?? snapshotName ?? performanceData?.templateSnapshot?.metadata.name ?? "Quick workout" }
 

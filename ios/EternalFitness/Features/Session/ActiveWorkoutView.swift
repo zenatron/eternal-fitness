@@ -54,7 +54,9 @@ struct ActiveWorkoutView: View {
                 }
             }
             .sheet(isPresented: $addingExercise) {
-                ExercisePicker { lib in Task { await add(lib) } }
+                ExercisePicker(startWith: workout.active.map { workout.watchActivity(for: $0.template).isCardio } == true ? .cardio : .all) { lib in
+                    Task { await add(lib) }
+                }
             }
             .sheet(isPresented: $finishing) {
                 // An empty-start workout has a choice to make here (save it as a
@@ -540,10 +542,13 @@ struct WatchBadge: View {
         .labelStyle(.titleAndIcon)
     }
 
-    /// "♥ 128 · 212 kcal" once the Watch has measured something.
+    /// "♥ 128 · 212 kcal · 3.10 km" once the Watch has measured something.
     private var figures: String? {
+        let metric = AppModel.useMetricSnapshot
         let parts = [bridge.heartRate.map { "♥ \(Int($0.rounded()))" },
-                     bridge.activeCalories.map { "\(Int($0.rounded())) kcal" }].compactMap { $0 }
+                     bridge.activeCalories.map { "\(Int($0.rounded())) kcal" },
+                     bridge.cardio?.distance.flatMap { $0 > 0 ? CardioFormat.distance($0, metric: metric, swim: bridge.activity == .poolSwim) : nil },
+                     bridge.cardio?.elevationGain.flatMap { $0 >= 1 ? CardioFormat.climb($0, metric: metric) : nil }].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
@@ -566,6 +571,9 @@ struct SetActions: ViewModifier {
                                   : Label("Mark done", systemImage: "checkmark.circle")
                 }
                 Button(action: onEdit) { Label("Edit…", systemImage: "slider.horizontal.3") }
+                if workout.cardioTimer?.setId == set.setId {
+                    Button { workout.restartCardioTimer() } label: { Label("Restart the clock", systemImage: "arrow.counterclockwise") }
+                }
             }
             Section {
                 Button { withAnimation(.snappy) { workout.duplicateSet(in: exercise, setId: set.setId) } } label: {
@@ -599,6 +607,7 @@ struct SetActions: ViewModifier {
 }
 
 struct SetRow: View {
+    @Environment(AppModel.self) private var model
     let index: Int
     let set: PerformedSet
     let cardio: Bool
@@ -625,6 +634,9 @@ struct SetRow: View {
                 if let caption {
                     Text(caption).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                 }
+                if isLive {
+                    LiveCardio(metric: metric)
+                } else {
                 HStack(spacing: 6) {
                     Text(valueText)
                         .font(isEmpty ? .body : .figure(.title2, weight: .bold))
@@ -637,12 +649,13 @@ struct SetRow: View {
                     Spacer(minLength: 0)
                 }
                 }
+                }
                 .frame(minHeight: 44)
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(caption.map { "\($0), " } ?? "")Set \(index + 1), \(valueText)\(set.isSkipped ? ", skipped" : "")")
-            .accessibilityHint("Edit weight and reps")
+            .accessibilityHint(cardio ? "Edit time and distance" : "Edit weight and reps")
 
             Button(action: onToggle) {
                 Image(systemName: set.completed ? "checkmark.circle.fill" : "circle")
@@ -668,6 +681,9 @@ struct SetRow: View {
 
     private var isEmpty: Bool { cardio && set.actualDuration == nil && (set.actualDistance ?? 0) <= 0 }
 
+    /// The cardio set on the clock.
+    private var isLive: Bool { cardio && !set.completed && model.workout.cardioTimer?.setId == set.setId }
+
     private var valueText: String {
         if cardio {
             var parts: [String] = []
@@ -676,6 +692,40 @@ struct SetRow: View {
             return parts.isEmpty ? "Add time" : parts.joined(separator: " · ")
         }
         return Format.set(weight: set.actualWeight, reps: set.actualReps, metric: metric)
+    }
+}
+
+/// A cardio set as it happens: its own time, counting, and with a Watch the
+/// distance and pace since it began. Ticking it off logs both.
+struct LiveCardio: View {
+    @Environment(AppModel.self) private var model
+    let metric: Bool
+
+    var body: some View {
+        let workout = model.workout
+        let bridge = WatchWorkoutBridge.shared
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let seconds = workout.cardioSeconds(at: context.date) ?? 0
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: workout.isRunning ? "record.circle" : "pause.circle")
+                    .font(.footnote).foregroundStyle(.tint)
+                    .symbolEffect(.pulse, isActive: workout.isRunning)
+                    .accessibilityHidden(true)
+                Text(CardioFormat.elapsed(seconds))
+                    .font(.figure(.title2, weight: .bold)).monospacedDigit()
+                if let meters = workout.cardioDistance {
+                    Text(CardioFormat.distance(meters, metric: metric, swim: bridge.activity == .poolSwim))
+                        .font(.figure(.headline, weight: .semibold)).monospacedDigit()
+                    if let pace = CardioFormat.pace(bridge.cardio?.speed, style: bridge.activity?.pace, metric: metric) {
+                        Text(pace).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Running, \(Int(seconds / 60)) minutes \(Int(seconds) % 60) seconds"
+                                + (workout.cardioDistance.map { ", " + CardioFormat.distance($0, metric: metric) } ?? ""))
+        }
     }
 }
 

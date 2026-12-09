@@ -1,4 +1,5 @@
 import { and, eq, inArray, isNotNull } from 'drizzle-orm';
+import { cleanHealthMetrics, healthMetricsSchema } from '@/lib/workout/healthMetrics';
 import { z } from 'zod';
 import { workoutSessions } from '@/lib/db/schema';
 import type { db as Db } from '@/lib/db';
@@ -41,6 +42,7 @@ export const healthWorkoutSchema = z.object({
   activeCalories: z.number().nonnegative().max(20000).nullable().optional(),
   avgHeartRate: z.number().positive().max(260).nullable().optional(),
   maxHeartRate: z.number().positive().max(260).nullable().optional(),
+  metrics: healthMetricsSchema.nullable().optional(),
 });
 
 export type HealthWorkout = z.infer<typeof healthWorkoutSchema>;
@@ -144,6 +146,7 @@ async function importOne(database: typeof Db, userId: string, w: HealthWorkout, 
       activeCalories: w.activeCalories ?? null,
       avgHeartRate: w.avgHeartRate ?? null,
       maxHeartRate: w.maxHeartRate ?? null,
+      healthMetrics: cleanHealthMetrics(w.metrics),
     }).returning({ id: workoutSessions.id });
 
     // From full history: an old run can bridge two lit stretches.

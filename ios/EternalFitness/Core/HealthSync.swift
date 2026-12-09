@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import HealthKit
 import Observation
@@ -122,8 +123,24 @@ nonisolated struct ExternalWorkout: Identifiable, Hashable, Sendable {
     /// Seconds moving; Health leaves pauses out. Falls back to the span.
     var activeDuration: TimeInterval? = nil
     var indoor: Bool = false
+    /// Cardio the Watch measured: meters climbed, cadence, watts.
+    var elevationGain: Double? = nil
+    var avgCadence: Double? = nil
+    var avgPower: Double? = nil
+    /// Known only for a Watch workout Eternal started; nil means unknown.
+    var hasRoute: Bool? = nil
 
     var title: String { activity.displayName }
+
+    /// The cardio to keep with the session it links to or becomes.
+    var metrics: HealthLinker.MetricsPayload? {
+        guard cardioKind != nil else { return nil }
+        let speed = distanceMeters.flatMap { d in moving > 0 ? d / moving : nil }
+        return HealthLinker.MetricsPayload(
+            activity: cardioKind, distance: distanceMeters?.rounded(), elevationGain: elevationGain?.rounded(),
+            avgCadence: avgCadence?.rounded(), avgPower: avgPower?.rounded(),
+            avgSpeed: speed.map { ($0 * 100).rounded() / 100 }, hasRoute: hasRoute)
+    }
     var moving: TimeInterval { activeDuration.flatMap { $0 > 0 ? $0 : nil } ?? duration }
 
     /// The kind Eternal adds as a cardio session, or nil for workouts it
@@ -214,7 +231,10 @@ final class HealthSync {
 
     private static var readTypes: Set<HKObjectType> {
         [HKObjectType.workoutType(), HKQuantityType(.bodyMass), HKQuantityType(.height),
-         HKQuantityType(.activeEnergyBurned), HKQuantityType(.heartRate)]
+         HKQuantityType(.activeEnergyBurned), HKQuantityType(.heartRate),
+         // A Watch run or ride's route, power and cadence, for its session page.
+         HKSeriesType.workoutRoute(), HKQuantityType(.stepCount),
+         HKQuantityType(.runningPower), HKQuantityType(.cyclingPower), HKQuantityType(.cyclingCadence)]
     }
 
     // MARK: Connect
@@ -382,13 +402,40 @@ final class HealthSync {
         let bpm = HKUnit.count().unitDivided(by: .minute())
         let energy = w.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie())
         let heart = w.statistics(for: HKQuantityType(.heartRate))
-        return ExternalWorkout(id: w.uuid, activity: w.workoutActivityType, start: w.startDate, end: w.endDate,
-                               source: w.sourceRevision.source.name, distanceMeters: distance.flatMap { $0 > 0 ? $0 : nil },
-                               activeCalories: energy.flatMap { $0 > 0 ? $0 : nil },
-                               avgHeartRate: heart?.averageQuantity()?.doubleValue(for: bpm),
-                               maxHeartRate: heart?.maximumQuantity()?.doubleValue(for: bpm),
-                               activeDuration: w.duration,
-                               indoor: (w.metadata?[HKMetadataKeyIndoorWorkout] as? Bool) ?? false)
+        var out = ExternalWorkout(id: w.uuid, activity: w.workoutActivityType, start: w.startDate, end: w.endDate,
+                                  source: w.sourceRevision.source.name, distanceMeters: distance.flatMap { $0 > 0 ? $0 : nil },
+                                  activeCalories: energy.flatMap { $0 > 0 ? $0 : nil },
+                                  avgHeartRate: heart?.averageQuantity()?.doubleValue(for: bpm),
+                                  maxHeartRate: heart?.maximumQuantity()?.doubleValue(for: bpm),
+                                  activeDuration: w.duration,
+                                  indoor: (w.metadata?[HKMetadataKeyIndoorWorkout] as? Bool) ?? false)
+        out.elevationGain = (w.metadata?[HKMetadataKeyElevationAscended] as? HKQuantity)?.doubleValue(for: .meter())
+        let power = w.statistics(for: HKQuantityType(.runningPower)) ?? w.statistics(for: HKQuantityType(.cyclingPower))
+        out.avgPower = power?.averageQuantity()?.doubleValue(for: .watt())
+        if let rpm = w.statistics(for: HKQuantityType(.cyclingCadence))?.averageQuantity()?.doubleValue(for: bpm) {
+            out.avgCadence = rpm
+        } else if let steps = w.statistics(for: HKQuantityType(.stepCount))?.sumQuantity()?.doubleValue(for: .count()), w.duration > 60 {
+            out.avgCadence = steps / (w.duration / 60)
+        }
+        return out
+    }
+
+    /// The route a workout recorded outdoors, or none.
+    func route(workoutId: String) async -> [CLLocation] {
+        guard isEnabled, isAvailable, let uuid = UUID(uuidString: workoutId) else { return [] }
+        let find = HKSampleQueryDescriptor(predicates: [.workout(HKQuery.predicateForObject(with: uuid))],
+                                           sortDescriptors: [], limit: 1)
+        guard let workout = try? await find.result(for: store).first else { return [] }
+        let routes = HKSampleQueryDescriptor(predicates: [.workoutRoute(HKQuery.predicateForObjects(from: workout))],
+                                             sortDescriptors: [], limit: 1)
+        guard let route = try? await routes.result(for: store).first else { return [] }
+        var points: [CLLocation] = []
+        do {
+            for try await location in HKWorkoutRouteQueryDescriptor(route).results(for: store) { points.append(location) }
+        } catch {
+            return points
+        }
+        return points
     }
 
     /// One workout by its Health id, as linked sessions store it.

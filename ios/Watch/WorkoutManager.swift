@@ -1,10 +1,12 @@
+import CoreLocation
 import Foundation
 import HealthKit
 import Observation
 import WatchKit
 
-/// The Watch's half of an Eternal workout: a strength-training session,
-/// started from the iPhone app or here, and mirrored to the phone.
+/// The Watch's half of an Eternal workout: strength training, or the cardio
+/// activity an all-cardio session is, started from the iPhone app or here,
+/// and mirrored to the phone.
 ///
 /// While it runs the Watch measures heart rate and calories, the workout
 /// counts toward the rings, and the phone streams what's next so sets can be
@@ -21,6 +23,9 @@ final class WorkoutManager: NSObject {
     private(set) var name = "Strength training"
     private(set) var heartRate: Double?
     private(set) var activeCalories: Double = 0
+    /// What this workout records as, and its cardio figures so far.
+    private(set) var activity: WatchActivity = .strength
+    private(set) var cardio = WatchCardio()
     private(set) var lastResult: WatchWorkoutResult?
     /// What the phone says is next; nil until it has said.
     private(set) var progress: WatchProgress?
@@ -58,27 +63,32 @@ final class WorkoutManager: NSObject {
 
     private static let bpm = HKUnit.count().unitDivided(by: .minute())
 
+    /// Outdoors: GPS for the route and the climb.
+    private var locations: CLLocationManager?
+    private var route: HKWorkoutRouteBuilder?
+    private var routePoints = 0
+    private var altitudeBase: Double?
+
+    /// The phone's units once it has said; the Watch's own until then.
+    var metric: Bool { progress?.metric ?? (Locale.current.measurementSystem == .metric) }
+
     var isActive: Bool { session != nil }
 
     // MARK: Start
 
     private func authorize() async {
-        let share: Set<HKSampleType> = [HKObjectType.workoutType()]
-        let read: Set<HKObjectType> = [HKObjectType.workoutType(), HKQuantityType(.heartRate), HKQuantityType(.activeEnergyBurned)]
+        let share: Set<HKSampleType> = [HKObjectType.workoutType(), HKSeriesType.workoutRoute()]
+        var read: Set<HKObjectType> = [HKObjectType.workoutType(), HKQuantityType(.heartRate), HKQuantityType(.activeEnergyBurned)]
+        for a in WatchActivity.allCases {
+            for t in [a.distanceType, a.speedType, a.powerType, a.cadenceType].compactMap({ $0 }) { read.insert(t) }
+        }
         try? await store.requestAuthorization(toShare: share, read: read)
     }
 
-    static var strengthConfiguration: HKWorkoutConfiguration {
-        let config = HKWorkoutConfiguration()
-        config.activityType = .traditionalStrengthTraining
-        config.locationType = .indoor
-        return config
-    }
-
     /// Starts a workout from the wrist, and asks the phone to start the
-    /// Eternal one: from `template`, or empty.
-    func startHere(template: WatchTemplate?) async {
-        await start(Self.strengthConfiguration, startedHere: true, template: template)
+    /// Eternal one: from `template`, as one cardio exercise, or empty.
+    func startHere(template: WatchTemplate?, activity: WatchActivity = .strength) async {
+        await start(activity.configuration(metric: metric), startedHere: true, template: template)
     }
 
     /// Starts the workout. A repeat while one runs is the phone retrying: it
@@ -92,10 +102,12 @@ final class WorkoutManager: NSObject {
             return
         }
         phase = .starting
-        name = startedHere ? template?.name ?? "Empty workout" : "Strength training"
+        activity = WatchActivity(configuration)
+        name = template?.name ?? (activity.isCardio ? activity.title : startedHere ? "Empty workout" : "Strength training")
         key = nil
         heartRate = nil
         activeCalories = 0
+        cardio = WatchCardio()
         lastResult = nil
         progress = nil
         notice = nil
@@ -114,6 +126,7 @@ final class WorkoutManager: NSObject {
             session.startActivity(with: start)
             try await builder.beginCollection(at: start)
             phase = .running
+            if activity.isOutdoor { startRoute() }
         } catch {
             reset()
             phase = .failed("Couldn't start the workout. Check that Eternal may write workouts in Settings › Health on your iPhone.")
@@ -126,6 +139,10 @@ final class WorkoutManager: NSObject {
     func recover() async {
         guard session == nil, let session = try? await store.recoverActiveWorkoutSession() else { return }
         attach(session, session.associatedWorkoutBuilder())
+        activity = WatchActivity(session.workoutConfiguration)
+        if activity.isCardio { name = activity.title }
+        // The route so far went with the app; the rest of it still counts.
+        if activity.isOutdoor { startRoute() }
         phase = session.state == .paused ? .paused : .running
         await mirror()
     }
@@ -146,7 +163,8 @@ final class WorkoutManager: NSObject {
             phoneConnected = true
             // Until the phone has said which workout this is, a wrist start
             // still wants one; after, it's a reconnect.
-            await send(.hello(startedOnWatch: startedHere && key == nil, templateId: templateId))
+            await send(.hello(startedOnWatch: startedHere && key == nil, templateId: templateId,
+                              exerciseKey: templateId == nil ? activity.exerciseKey : nil))
             if key == nil { watchForContext() }
         } catch {
             phoneConnected = false
@@ -210,6 +228,20 @@ final class WorkoutManager: NSObject {
         }
     }
 
+    /// Done on a cardio set: the phone stops its clock and takes this
+    /// distance, less what the Watch had when the set began.
+    func completeCardio() {
+        guard phoneConnected, !awaitingSet, let setId = progress?.setId else { return }
+        awaitingSet = true
+        WKInterfaceDevice.current().play(.click)
+        Task { await send(.logCardio(setId: setId, distance: cardio.distance)) }
+        setTimeout?.cancel()
+        setTimeout = Task {
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled { awaitingSet = false }
+        }
+    }
+
     func skipRest() { Task { await send(.skipRest) } }
     func addRest() { Task { await send(.addRest) } }
 
@@ -222,11 +254,20 @@ final class WorkoutManager: NSObject {
         let end = Date.now
         // Stopped, not ended: mirroring stays up long enough to send the id.
         session.stopActivity(with: end)
+        stopLocations()
         do {
             try await builder.endCollection(at: end)
-            if let key { try await builder.addMetadata([WatchMessage.metadataKey: key]) }
+            var metadata: [String: Any] = [:]
+            if let key { metadata[WatchMessage.metadataKey] = key }
+            if let gain = cardio.elevationGain, gain >= 1 {
+                metadata[HKMetadataKeyElevationAscended] = HKQuantity(unit: .meter(), doubleValue: gain)
+            }
+            if !metadata.isEmpty { try await builder.addMetadata(metadata) }
             if let workout = try await builder.finishWorkout() {
-                let result = summary(of: workout, builder: builder)
+                var result = summary(of: workout, builder: builder)
+                if let route, routePoints > 1, (try? await route.finishRoute(with: workout, metadata: nil)) != nil {
+                    result.hasRoute = true
+                }
                 lastResult = result
                 await send(.saved(result))
             }
@@ -246,6 +287,8 @@ final class WorkoutManager: NSObject {
         guard let session, let builder, !ending else { return }
         ending = true
         cancelRestAlarm()
+        stopLocations()
+        route?.discard()
         builder.discardWorkout()
         await send(.discarded)
         session.end()
@@ -287,18 +330,79 @@ final class WorkoutManager: NSObject {
         contextTimeout?.cancel()
         startedHere = false
         templateId = nil
+        stopLocations()
+        route = nil
+        routePoints = 0
+        altitudeBase = nil
     }
 
     private func summary(of workout: HKWorkout, builder: HKLiveWorkoutBuilder) -> WatchWorkoutResult {
         let heart = builder.statistics(for: HKQuantityType(.heartRate))
         let energy = builder.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie())
-        return WatchWorkoutResult(
+        var result = WatchWorkoutResult(
             workoutId: workout.uuid.uuidString, key: key,
             start: workout.startDate, end: workout.endDate,
             activeSeconds: workout.duration,
             activeCalories: energy.flatMap { $0 > 0 ? $0 : nil },
             avgHeartRate: heart?.averageQuantity()?.doubleValue(for: Self.bpm),
             maxHeartRate: heart?.maximumQuantity()?.doubleValue(for: Self.bpm))
+        guard activity.isCardio else { return result }
+        result.activity = activity
+        result.distance = activity.distanceType
+            .flatMap { builder.statistics(for: $0)?.sumQuantity()?.doubleValue(for: .meter()) }
+            .flatMap { $0 > 0 ? $0 : nil }
+        result.elevationGain = cardio.elevationGain.flatMap { $0 >= 1 ? $0 : nil }
+        result.avgPower = activity.powerType
+            .flatMap { builder.statistics(for: $0)?.averageQuantity()?.doubleValue(for: .watt()) }
+        if let type = activity.cadenceType, let stats = builder.statistics(for: type) {
+            if type == HKQuantityType(.stepCount) {
+                let minutes = workout.duration / 60
+                result.avgCadence = minutes > 1 ? (stats.sumQuantity()?.doubleValue(for: .count())).map { $0 / minutes } : nil
+            } else {
+                result.avgCadence = stats.averageQuantity()?.doubleValue(for: Self.bpm)
+            }
+        }
+        return result
+    }
+
+    // MARK: Route
+
+    private func startRoute() {
+        let manager = CLLocationManager()
+        manager.delegate = self
+        manager.activityType = activity == .outdoorCycle ? .automotiveNavigation : .fitness
+        manager.desiredAccuracy = kCLLocationAccuracyBest
+        manager.distanceFilter = 5
+        locations = manager
+        route = HKWorkoutRouteBuilder(healthStore: store, device: nil)
+        routePoints = 0
+        altitudeBase = nil
+        if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
+        manager.startUpdatingLocation()
+    }
+
+    private func stopLocations() {
+        locations?.stopUpdatingLocation()
+        locations?.delegate = nil
+        locations = nil
+    }
+
+    fileprivate func located(_ fixes: [CLLocation]) {
+        let good = fixes.filter { $0.horizontalAccuracy >= 0 && $0.horizontalAccuracy <= 50 }
+        guard !good.isEmpty, let route, !ending else { return }
+        routePoints += good.count
+        Task { try? await route.insertRouteData(good) }
+        // Climb: rises of more than 3 m over the lowest point since the last
+        // rise, so GPS altitude wobble on the flat doesn't add up.
+        for fix in good where fix.verticalAccuracy >= 0 && fix.verticalAccuracy <= 20 {
+            let altitude = fix.altitude
+            guard let base = altitudeBase else { altitudeBase = altitude; continue }
+            if altitude < base { altitudeBase = altitude }
+            else if altitude - base >= 3 {
+                cardio.elevationGain = (cardio.elevationGain ?? 0) + altitude - base
+                altitudeBase = altitude
+            }
+        }
     }
 
     // MARK: Rest
@@ -367,10 +471,40 @@ final class WorkoutManager: NSObject {
     fileprivate func collected(heartRate: Double?, calories: Double?) {
         if let heartRate { self.heartRate = heartRate }
         if let calories { activeCalories = calories }
+        if activity.isCardio { readCardio() }
         // Often enough to look live, rarely enough to spare the battery.
         guard Date.now.timeIntervalSince(lastMetricsSent) >= 5 else { return }
         lastMetricsSent = .now
-        Task { await send(.metrics(heartRate: self.heartRate, calories: activeCalories)) }
+        Task {
+            await send(.metrics(heartRate: self.heartRate, calories: activeCalories))
+            if activity.isCardio { await send(.cardio(cardio)) }
+        }
+    }
+
+    private func readCardio() {
+        guard let builder else { return }
+        if let t = activity.distanceType, let m = builder.statistics(for: t)?.sumQuantity()?.doubleValue(for: .meter()) {
+            cardio.distance = m
+        }
+        let mps = HKUnit.meter().unitDivided(by: .second())
+        if let t = activity.speedType, let s = builder.statistics(for: t)?.mostRecentQuantity()?.doubleValue(for: mps) {
+            cardio.speed = s
+        } else if let d = cardio.distance, d > 0, builder.elapsedTime > 30 {
+            // No live speed for this activity: the average so far.
+            cardio.speed = d / builder.elapsedTime
+        }
+        if let t = activity.powerType, let w = builder.statistics(for: t)?.mostRecentQuantity()?.doubleValue(for: .watt()) {
+            cardio.power = w
+        }
+        if let t = activity.cadenceType, let stats = builder.statistics(for: t) {
+            if t == HKQuantityType(.stepCount) {
+                if let q = stats.mostRecentQuantity(), let span = stats.mostRecentQuantityDateInterval(), span.duration > 0 {
+                    cardio.cadence = q.doubleValue(for: .count()) / span.duration * 60
+                }
+            } else {
+                cardio.cadence = stats.mostRecentQuantity()?.doubleValue(for: Self.bpm)
+            }
+        }
     }
 
     fileprivate func disconnected() {
@@ -397,6 +531,14 @@ extension WorkoutManager: HKWorkoutSessionDelegate {
     nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didDisconnectFromRemoteDeviceWithError error: (any Error)?) {
         Task { @MainActor in self.disconnected() }
     }
+}
+
+extension WorkoutManager: CLLocationManagerDelegate {
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        Task { @MainActor in self.located(locations) }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: any Error) {}
 }
 
 extension WorkoutManager: HKLiveWorkoutBuilderDelegate {

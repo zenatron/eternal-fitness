@@ -51,7 +51,9 @@ final class AppModel {
         WorkoutIntentBridge.skipRest = { w.skipRest() }
         WorkoutIntentBridge.addRest = { w.adjustRest(by: $0) }
         WatchWorkoutBridge.shared.onWristAction = { w.handleWrist($0) }
-        WatchWorkoutBridge.shared.onStartRequest = { [weak self] id in await self?.startFromWatch(templateId: id) ?? "Eternal isn't ready on your iPhone." }
+        WatchWorkoutBridge.shared.onStartRequest = { [weak self] request in
+            await self?.startFromWatch(templateId: request.templateId, exerciseKey: request.exerciseKey) ?? "Eternal isn't ready on your iPhone."
+        }
         if let raw = UserDefaults.standard.string(forKey: "accent"), let a = AccentTheme(rawValue: raw) { accent = a }
         api.onUnauthorized = { [weak self] in
             self?.session.signOut()
@@ -98,7 +100,7 @@ final class AppModel {
 
     /// The Watch started a workout: start the Eternal one to match, or pair
     /// it with the one already open. Returns why it couldn't, or nil.
-    func startFromWatch(templateId: String?) async -> String? {
+    func startFromWatch(templateId: String?, exerciseKey: String? = nil) async -> String? {
         guard session.isSignedIn else { return "Sign in to Eternal on your iPhone first." }
         if workout.active == nil { await workout.reconcile() }
         if workout.active != nil {
@@ -112,6 +114,14 @@ final class AppModel {
                     return "That template isn't on your iPhone any more."
                 }
                 try await workout.start(template)
+            } else if let exerciseKey {
+                // A run or ride started on the wrist: log it as that exercise.
+                if library.isEmpty { await loadLibrary() }
+                if let lib = library.first(where: { $0.key == exerciseKey }) {
+                    try await workout.startCardio(lib)
+                } else {
+                    try await workout.startEmpty()
+                }
             } else {
                 try await workout.startEmpty()
             }

@@ -2,6 +2,7 @@ import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import { z } from 'zod';
 import { workoutSessions } from '@/lib/db/schema';
 import type { db as Db } from '@/lib/db';
+import { cleanHealthMetrics, healthMetricsSchema } from '@/lib/workout/healthMetrics';
 
 /**
  * Links between Eternal sessions and Apple Health workouts.
@@ -20,6 +21,7 @@ export const healthLinkSchema = z.object({
   activeCalories: z.number().nonnegative().max(20000).nullable().optional(),
   avgHeartRate: z.number().positive().max(260).nullable().optional(),
   maxHeartRate: z.number().positive().max(260).nullable().optional(),
+  metrics: healthMetricsSchema.nullable().optional(),
 });
 
 export type HealthLink = z.infer<typeof healthLinkSchema>;
@@ -76,6 +78,7 @@ export async function applyHealthLinks(
           activeCalories: link.activeCalories ?? null,
           avgHeartRate: link.avgHeartRate ?? null,
           maxHeartRate: link.maxHeartRate ?? null,
+          healthMetrics: cleanHealthMetrics(link.metrics),
         })
         .where(and(eq(workoutSessions.id, link.sessionId), eq(workoutSessions.userId, userId)));
       holder.set(link.workoutId, link.sessionId);
@@ -88,7 +91,7 @@ export async function applyHealthLinks(
 export async function clearHealthLink(database: typeof Db, userId: string, sessionId: string): Promise<boolean> {
   const rows = await database
     .update(workoutSessions)
-    .set({ healthWorkoutId: null, healthSource: null, activeCalories: null, avgHeartRate: null, maxHeartRate: null })
+    .set({ healthWorkoutId: null, healthSource: null, activeCalories: null, avgHeartRate: null, maxHeartRate: null, healthMetrics: null })
     .where(and(eq(workoutSessions.id, sessionId), eq(workoutSessions.userId, userId)))
     .returning({ id: workoutSessions.id });
   return rows.length > 0;

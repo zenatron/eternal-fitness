@@ -151,6 +151,7 @@ struct SessionRow: View {
                 Text(session.title).font(.body.weight(.semibold))
                 Text([session.duration.map { Format.duration(seconds: $0) }, Format.count(session.totalSets, "set"),
                       session.totalVolume > 0 ? Format.volume(session.totalVolume, metric: metric) : nil,
+                      session.healthMetrics?.distance.flatMap { $0 > 0 ? CardioFormat.distance($0, metric: metric, swim: session.healthMetrics?.activity == "swimming") : nil },
                       session.activeCalories.map { "\(Int($0.rounded())) kcal" }]
                     .compactMap { $0 }.joined(separator: " · "))
                     .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()

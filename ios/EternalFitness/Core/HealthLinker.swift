@@ -75,6 +75,18 @@ struct HealthLinker {
         let activeCalories: Double?
         let avgHeartRate: Double?
         let maxHeartRate: Double?
+        let metrics: MetricsPayload?
+    }
+
+    /// A cardio workout's distance, climb, cadence, power and speed.
+    nonisolated struct MetricsPayload: Codable, Hashable, Sendable {
+        var activity: String?
+        var distance: Double?
+        var elevationGain: Double?
+        var avgCadence: Double?
+        var avgPower: Double?
+        var avgSpeed: Double?
+        var hasRoute: Bool?
     }
     nonisolated struct LinkResult: Decodable, Sendable { let sessionId: String; let status: String }
     nonisolated struct LinkResponse: Decodable, Sendable { let results: [LinkResult] }
@@ -95,6 +107,7 @@ struct HealthLinker {
         let activeCalories: Double?
         let avgHeartRate: Double?
         let maxHeartRate: Double?
+        let metrics: MetricsPayload?
     }
     nonisolated struct ImportResult: Decodable, Sendable { let workoutId: String; let status: String; let sessionId: String? }
     nonisolated struct ImportResponse: Decodable, Sendable { let results: [ImportResult] }
@@ -110,7 +123,8 @@ struct HealthLinker {
                               start: w.start, end: w.end, duration: max(1, w.moving.rounded()),
                               distance: w.distanceMeters.map { $0.rounded() }, source: w.source,
                               activeCalories: w.activeCalories.map { ($0 * 10).rounded() / 10 },
-                              avgHeartRate: w.avgHeartRate.map { $0.rounded() }, maxHeartRate: w.maxHeartRate.map { $0.rounded() })
+                              avgHeartRate: w.avgHeartRate.map { $0.rounded() }, maxHeartRate: w.maxHeartRate.map { $0.rounded() },
+                              metrics: w.metrics)
             }
             let response: ImportResponse = try await api.send("POST", "api/session/health-import", body: ["workouts": batch])
             for r in response.results {
@@ -132,7 +146,8 @@ struct HealthLinker {
                 LinkPayload(sessionId: p.sessionId, workoutId: p.workout.id.uuidString, source: p.workout.source,
                             activeCalories: p.workout.activeCalories.map { ($0 * 10).rounded() / 10 },
                             avgHeartRate: p.workout.avgHeartRate.map { $0.rounded() },
-                            maxHeartRate: p.workout.maxHeartRate.map { $0.rounded() })
+                            maxHeartRate: p.workout.maxHeartRate.map { $0.rounded() },
+                            metrics: p.workout.metrics)
             }
             let response: LinkResponse = try await api.send("POST", "api/session/health-links", body: ["links": batch])
             for r in response.results {
@@ -172,10 +187,15 @@ struct HealthLinker {
     func link(sessionId: String, watch r: WatchWorkoutResult) async -> Bool {
         guard health.isEnabled, let id = UUID(uuidString: r.workoutId) else { return false }
         if health.isLinked(session: sessionId) { return true }
-        let workout = ExternalWorkout(id: id, activity: .traditionalStrengthTraining, start: r.start, end: r.end,
-                                      source: "Apple Watch", distanceMeters: nil,
+        let activity = r.activity ?? .strength
+        var workout = ExternalWorkout(id: id, activity: activity.activityType, start: r.start, end: r.end,
+                                      source: "Apple Watch", distanceMeters: r.distance,
                                       activeCalories: r.activeCalories, avgHeartRate: r.avgHeartRate,
-                                      maxHeartRate: r.maxHeartRate, activeDuration: r.activeSeconds, indoor: true)
+                                      maxHeartRate: r.maxHeartRate, activeDuration: r.activeSeconds, indoor: !activity.isOutdoor)
+        workout.elevationGain = r.elevationGain
+        workout.avgCadence = r.avgCadence
+        workout.avgPower = r.avgPower
+        workout.hasRoute = r.hasRoute
         return ((try? await link([(sessionId, workout)]))?.linked ?? 0) > 0
     }
 

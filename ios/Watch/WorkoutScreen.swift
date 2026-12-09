@@ -36,6 +36,13 @@ private struct StartList: View {
                     Label("Empty workout", systemImage: "plus")
                 }
                 .listItemTint(forge)
+                Section("Cardio") {
+                    ForEach(WatchActivity.cardio, id: \.self) { a in
+                        Button { start(nil, activity: a) } label: {
+                            Label(a.title, systemImage: a.symbol)
+                        }
+                    }
+                }
                 if !link.templates.isEmpty {
                     Section("Templates") {
                         ForEach(link.templates) { t in
@@ -58,8 +65,8 @@ private struct StartList: View {
         }
     }
 
-    private func start(_ template: WatchTemplate?) {
-        Task { await manager.startHere(template: template) }
+    private func start(_ template: WatchTemplate?, activity: WatchActivity = .strength) {
+        Task { await manager.startHere(template: template, activity: activity) }
     }
 }
 
@@ -104,7 +111,7 @@ private struct ControlsPage: View {
             Button("End and save") { Task { await manager.finish() } }
         } message: {
             Text(manager.phoneConnected
-                 ? "This saves the Watch's workout. Finish it in Eternal on your iPhone too; it gets this workout's heart rate and calories."
+                 ? "This saves the Watch's workout. Finish it in Eternal on your iPhone too; it gets this workout's heart rate, calories\(manager.activity.isCardio ? " and distance" : "")."
                  : "This saves the workout to Health.")
         }
     }
@@ -121,7 +128,15 @@ private struct SetPage: View {
                     Text(notice).font(.footnote).foregroundStyle(.yellow)
                 }
                 if let p = manager.progress {
-                    content(p)
+                    if p.isCardioSet, !(p.restEndsAt.map { $0 > .now } ?? false) {
+                        CardioSet(progress: p)
+                    } else {
+                        content(p)
+                    }
+                } else if manager.activity.isCardio {
+                    // Recording without the phone: the workout's own figures.
+                    Text(manager.name).font(.headline).lineLimit(2)
+                    WorkoutCardioFigures()
                 } else {
                     Text(manager.name).font(.headline).lineLimit(2)
                     Text(manager.notice != nil ? "Heart rate and calories still count." : manager.phoneConnected ? "Waiting for your iPhone…" : "Sets are logged in Eternal on your iPhone.")
@@ -142,7 +157,7 @@ private struct SetPage: View {
     @ViewBuilder
     private func content(_ p: WatchProgress) -> some View {
         let resting = p.restEndsAt.map { $0 > .now } ?? false
-        let editable = !resting && p.exercise != nil && p.setId != nil
+        let editable = !resting && p.exercise != nil && p.setId != nil && !p.isCardioSet
         Text(heading(p, resting: resting))
             .font(.footnote.weight(.semibold)).foregroundStyle(forge)
         Text(p.exercise ?? "Finish on your iPhone when you're ready")
@@ -181,6 +196,87 @@ private struct SetPage: View {
         .tint(forge)
         .font(.footnote)
         .accessibilityLabel("\(p.done) of \(p.total) sets done")
+    }
+}
+
+/// A cardio set in progress: its own time and distance (the phone keeps the
+/// clock, the Watch measures the distance), pace, the goal, and Done.
+private struct CardioSet: View {
+    let progress: WatchProgress
+    @State private var manager = WorkoutManager.shared
+
+    var body: some View {
+        let p = progress
+        let metric = manager.metric
+        let measured = manager.activity.distanceType != nil
+        let distance = measured ? (manager.cardio.distance ?? 0) - (p.cardioDistanceBase ?? 0) : nil
+        let heading = [p.paused ? "Paused" : "Now",
+                       p.setCount.flatMap { $0 > 1 ? "set \(p.setNumber ?? 1) of \($0)" : nil }]
+            .compactMap { $0 }.joined(separator: " · ")
+        Text(heading).font(.footnote.weight(.semibold)).foregroundStyle(forge)
+        Text(p.exercise ?? manager.name).font(.headline).lineLimit(2)
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            Text(CardioFormat.elapsed(p.cardioElapsed(at: context.date)))
+                .font(.system(size: 34, weight: .semibold, design: .rounded)).monospacedDigit()
+                .foregroundStyle(p.paused ? .secondary : forge)
+        }
+        if let distance {
+            HStack(alignment: .firstTextBaseline) {
+                Text(CardioFormat.distance(max(0, distance), metric: metric, swim: manager.activity == .poolSwim))
+                    .font(.system(.title3, design: .rounded).weight(.semibold)).monospacedDigit()
+                Spacer()
+                if let pace = CardioFormat.pace(manager.cardio.speed, style: manager.activity.pace, metric: metric) {
+                    Text(pace).font(.footnote).monospacedDigit().foregroundStyle(.secondary)
+                }
+            }
+        }
+        if let goal = goalText(p, metric: metric) {
+            Text(goal).font(.footnote).foregroundStyle(.secondary)
+        }
+        Button { manager.completeCardio() } label: {
+            Label("Done", systemImage: "checkmark").frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .foregroundStyle(.black)
+        .disabled(manager.awaitingSet)
+        .accessibilityLabel("Done, \(p.exercise ?? "cardio")")
+    }
+
+    private func goalText(_ p: WatchProgress, metric: Bool) -> String? {
+        let parts = [p.cardioGoalSeconds.flatMap { $0 > 0 ? CardioFormat.elapsed($0) : nil },
+                     p.cardioGoalDistance.flatMap { $0 > 0 ? CardioFormat.distance($0, metric: metric) : nil }]
+            .compactMap { $0 }
+        return parts.isEmpty ? nil : "Goal " + parts.joined(separator: " · ")
+    }
+}
+
+/// The whole workout's distance, pace and climb, for a cardio workout.
+private struct WorkoutCardioFigures: View {
+    @State private var manager = WorkoutManager.shared
+
+    var body: some View {
+        let metric = manager.metric
+        VStack(alignment: .leading, spacing: 2) {
+            if manager.activity.distanceType != nil {
+                Text(CardioFormat.distance(manager.cardio.distance ?? 0, metric: metric, swim: manager.activity == .poolSwim))
+                    .font(.system(.title2, design: .rounded).weight(.semibold)).monospacedDigit()
+                    .foregroundStyle(forge)
+            }
+            if let pace = CardioFormat.pace(manager.cardio.speed, style: manager.activity.pace, metric: metric) {
+                Text(pace).monospacedDigit()
+            }
+            if let gain = manager.cardio.elevationGain, gain >= 1 {
+                Label(CardioFormat.climb(gain, metric: metric), systemImage: "mountain.2.fill").monospacedDigit()
+            }
+            if let cadence = manager.cardio.cadence, cadence > 0 {
+                Text("\(Int(cadence.rounded())) \(manager.activity.cadenceType == nil ? "" : manager.activity.pace == .speed ? "rpm" : "spm")")
+                    .monospacedDigit().foregroundStyle(.secondary)
+            }
+            if let power = manager.cardio.power, power > 0 {
+                Text("\(Int(power.rounded())) W").monospacedDigit().foregroundStyle(.secondary)
+            }
+        }
+        .font(.system(.body, design: .rounded))
     }
 }
 
@@ -277,6 +373,7 @@ private struct MetricsPage: View {
 
     var body: some View {
         let paused = manager.phase == .paused
+        ScrollView {
         VStack(alignment: .leading, spacing: 4) {
             TimelineView(.periodic(from: .now, by: dimmed ? 60 : 1)) { context in
                 Text(Duration.seconds(manager.builder?.elapsedTime(at: context.date) ?? 0),
@@ -289,11 +386,15 @@ private struct MetricsPage: View {
                 .foregroundStyle(.red)
             Label("\(Int(manager.activeCalories.rounded())) kcal", systemImage: "flame.fill")
                 .foregroundStyle(forge)
+            if manager.activity.isCardio, !dimmed {
+                WorkoutCardioFigures().font(.footnote)
+            }
             Text(manager.name).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
         }
         .font(.system(.title3, design: .rounded).monospacedDigit())
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 4)
+        }
     }
 }
 
@@ -317,7 +418,12 @@ private struct SavedSummary: View {
     }
 
     private func summary(_ r: WatchWorkoutResult) -> String {
-        var parts = [Duration.seconds(r.activeSeconds).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))]
+        let units: Set<Duration.UnitsFormatStyle.Unit> = r.activeSeconds < 60 ? [.seconds] : [.hours, .minutes]
+        var parts = [Duration.seconds(r.activeSeconds).formatted(.units(allowed: units, width: .abbreviated))]
+        if let d = r.distance {
+            parts.append(CardioFormat.distance(d, metric: manager.metric, swim: r.activity == .poolSwim))
+        }
+        if let climb = r.elevationGain { parts.append("\(CardioFormat.climb(climb, metric: manager.metric)) climb") }
         if let kcal = r.activeCalories { parts.append("\(Int(kcal.rounded())) kcal") }
         if let avg = r.avgHeartRate { parts.append("avg \(Int(avg.rounded())) bpm") }
         return parts.joined(separator: " · ")

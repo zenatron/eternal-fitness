@@ -41,6 +41,15 @@ describe.skipIf(!RUN)('health links (integration)', () => {
     expect(row.healthSource).toBe('Apple Watch');
   });
 
+  test("keeps a cardio workout's distance, climb and cadence", async () => {
+    await applyHealthLinks(db, USER, [{
+      sessionId: a, workoutId: 'W1', activeCalories: 312,
+      metrics: { activity: 'outdoorRun', distance: 5020, elevationGain: 42, avgCadence: 168, avgPower: null, hasRoute: true },
+    }]);
+    const [row] = await db.select().from(workoutSessions).where(eq(workoutSessions.id, a));
+    expect(row.healthMetrics).toEqual({ activity: 'outdoorRun', distance: 5020, elevationGain: 42, avgCadence: 168, hasRoute: true });
+  });
+
   test('one Health workout never lands on two sessions', async () => {
     const [r] = await applyHealthLinks(db, USER, [{ sessionId: b, workoutId: 'W1' }]);
     expect(r).toEqual({ sessionId: b, status: 'conflict', linkedTo: a });
@@ -49,6 +58,9 @@ describe.skipIf(!RUN)('health links (integration)', () => {
   test('relinking the same pair is a no-op, not a conflict', async () => {
     const [r] = await applyHealthLinks(db, USER, [{ sessionId: a, workoutId: 'W1', activeCalories: 300 }]);
     expect(r.status).toBe('linked');
+    // A strength link carries no cardio.
+    const [row] = await db.select().from(workoutSessions).where(eq(workoutSessions.id, a));
+    expect(row.healthMetrics).toBeNull();
   });
 
   test('a session moved to another workout frees the first', async () => {

@@ -45,6 +45,32 @@ final class WorkoutController {
     private(set) var syncState: SyncState = .synced
     /// When the rest countdown ends; nil when no rest is running.
     private(set) var restEndsAt: Date?
+    /// Wakes when the rest ends, so a cardio set's clock starts on time
+    /// even with nothing on screen to notice.
+    private var restWake: Task<Void, Never>?
+
+    /// The clock on the cardio set in progress. It starts when the set comes
+    /// up (at the start, or when the rest before it ends) and runs on the
+    /// workout's own time, so a pause stops it too.
+    nonisolated struct CardioTimer: Codable, Equatable, Sendable {
+        var setId: String
+        /// The workout's elapsed seconds when the set began.
+        var startElapsed: Double
+        /// The Watch's whole-workout distance then, when it measures one.
+        var distanceBase: Double?
+        /// What the set held when the clock started: an edit since wins.
+        var seededDuration: Double?
+        var seededDistance: Double?
+    }
+
+    private(set) var cardioTimer: CardioTimer? = UserDefaults.standard.data(forKey: WorkoutController.cardioTimerKey)
+        .flatMap { try? JSONDecoder().decode(CardioTimer.self, from: $0) } {
+        didSet {
+            guard cardioTimer != oldValue else { return }
+            UserDefaults.standard.set(cardioTimer.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.cardioTimerKey)
+        }
+    }
+    private static let cardioTimerKey = "cardioTimer"
     private(set) var restTotal: TimeInterval = 0
     /// Finished workouts the server has not confirmed yet, oldest first. A
     /// queue, not one slot: a second workout finished with no signal used to
@@ -146,6 +172,16 @@ final class WorkoutController {
         try await start(templateId: Self.adhocTemplateId, name: name, data: data)
     }
 
+    /// A run, ride or swim on its own: one cardio exercise, named for it.
+    func startCardio(_ lib: LibraryExercise) async throws {
+        let exercise = TemplateExercise(id: "exercise-\(Int(Date.now.timeIntervalSince1970 * 1000))", exerciseKey: lib.key,
+                                        name: lib.name, muscles: lib.muscles, equipment: lib.equipment, perSide: lib.perSide,
+                                        sets: [TemplateSet(id: "set-1", type: "standard", targetWeight: 0, restTime: 0)],
+                                        restBetweenSets: 0)
+        let data = TemplateData(metadata: TemplateMetadata(name: lib.name, workoutType: "cardio"), exercises: [exercise])
+        try await start(templateId: Self.adhocTemplateId, name: lib.name, data: data)
+    }
+
     static func adhocName(for date: Date) -> String {
         let hour = Calendar.current.component(.hour, from: date)
         let part = switch hour {
@@ -174,7 +210,10 @@ final class WorkoutController {
             lastWatchWorkout = nil
             liveActivity.start(name: session.templateName, state: activityState())
             let key = Self.completionKey(session)
-            Task { await WatchWorkoutBridge.shared.start(key: key, name: session.templateName) }
+            let activity = watchActivity(for: session.template)
+            cardioTimer = nil
+            armCardioTimer()
+            Task { await WatchWorkoutBridge.shared.start(key: key, name: session.templateName, activity: activity) }
         } catch APIError.server(let status, _) where status == 409 {
             await reconcile()
             throw StartError.alreadyActive
@@ -191,7 +230,8 @@ final class WorkoutController {
     /// the wrist while this one was open, or the Watch turned on mid-workout.
     func joinWatch() async {
         guard let active else { return }
-        await WatchWorkoutBridge.shared.start(key: Self.completionKey(active), name: active.templateName)
+        await WatchWorkoutBridge.shared.start(key: Self.completionKey(active), name: active.templateName,
+                                              activity: watchActivity(for: active.template))
         refreshLiveActivity()
     }
 
@@ -201,6 +241,7 @@ final class WorkoutController {
         switch action {
         case .completeSet: Task { await completeNextSet() }
         case .logSet(let setId, let reps, let weight): Task { await logSet(setId: setId, reps: reps, weight: weight) }
+        case .logCardio(let setId, let distance): Task { await logCardio(setId: setId, watchDistance: distance) }
         case .skipRest: skipRest()
         case .addRest: adjustRest(by: 30)
         case .pause: if isRunning { togglePause() }
@@ -395,9 +436,22 @@ final class WorkoutController {
     func startRest(seconds: TimeInterval) {
         guard seconds > 0 else { return }
         restTotal = seconds
-        restEndsAt = .now.addingTimeInterval(seconds)
-        Notifications.scheduleRest(at: restEndsAt!, next: nextSetDescription())
+        let end = Date.now.addingTimeInterval(seconds)
+        restEndsAt = end
+        Notifications.scheduleRest(at: end, next: nextSetDescription())
+        wakeAfterRest(end)
         refreshLiveActivity()
+    }
+
+    private func wakeAfterRest(_ end: Date) {
+        restWake?.cancel()
+        restWake = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(0, end.timeIntervalSinceNow) + 0.2))
+            guard !Task.isCancelled, let self, self.restEndsAt == end else { return }
+            self.restEndsAt = nil
+            self.armCardioTimer(turnCameAt: end)
+            self.refreshLiveActivity()
+        }
     }
 
     func adjustRest(by delta: TimeInterval) {
@@ -407,6 +461,7 @@ final class WorkoutController {
         restEndsAt = next
         restTotal = max(restTotal + delta, next.timeIntervalSinceNow)
         Notifications.scheduleRest(at: next, next: nextSetDescription())
+        wakeAfterRest(next)
         refreshLiveActivity()
     }
 
@@ -441,6 +496,12 @@ final class WorkoutController {
     }
 
     func toggleComplete(exercise: TemplateExercise, setId: String) {
+        // Ticking off the cardio set on the clock: its time and the Watch's
+        // distance go in first.
+        if cardioTimer?.setId == setId,
+           let set = performance(for: exercise).sets.first(where: { $0.setId == setId }), !set.completed {
+            fillCardio(exercise: exercise, setId: setId, watchDistance: WatchWorkoutBridge.shared.cardio?.distance)
+        }
         var nowComplete = false
         update(exercise: exercise, setId: setId) { set in
             set.completed.toggle()
@@ -574,7 +635,8 @@ final class WorkoutController {
         let id = "exercise-\(Int(Date.now.timeIntervalSince1970 * 1000))"
         var sets: [TemplateSet]
         if lib.isCardio {
-            sets = [TemplateSet(id: "set-1", type: "standard", targetWeight: 0, targetDuration: 300, restTime: 0)]
+            // No made-up time: the set's clock measures it.
+            sets = [TemplateSet(id: "set-1", type: "standard", targetWeight: 0, restTime: 0)]
         } else {
             let previous = (last?.sets ?? []).filter { ($0.reps ?? 0) > 0 }.prefix(6)
             sets = previous.enumerated().map { i, v in
@@ -735,6 +797,8 @@ final class WorkoutController {
         active = nil
         dirty = false
         restEndsAt = nil
+        restWake?.cancel()
+        cardioTimer = nil
         syncState = .synced
         Storage.remove(Storage.activeFile)
         Storage.remove(Storage.dirtyFile)
@@ -767,6 +831,87 @@ final class WorkoutController {
             if let reps { set.actualReps = max(0, reps) }
             if let weight { set.actualWeight = max(0, weight) }
         }
+        toggleComplete(exercise: exercise, setId: setId)
+        await syncNow()
+    }
+
+    // MARK: Cardio
+
+    func isCardio(_ exercise: TemplateExercise) -> Bool {
+        exerciseLookup(exercise.exerciseKey)?.isCardio
+            ?? (exercise.sets.first?.targetReps == nil && exercise.sets.first?.targetDuration != nil)
+    }
+
+    /// What the Watch records a workout as: the cardio activity when every
+    /// exercise is cardio of one kind, mixed cardio when they differ, and
+    /// strength as soon as there's lifting (or nothing yet).
+    func watchActivity(for template: TemplateData) -> WatchActivity {
+        guard !template.exercises.isEmpty else { return .strength }
+        var kinds = Set<WatchActivity>()
+        for ex in template.exercises {
+            guard isCardio(ex) else { return .strength }
+            kinds.insert(.of(exercise: "\(ex.exerciseKey) \(exerciseLookup(ex.exerciseKey)?.name ?? ex.name)"))
+        }
+        return kinds.count == 1 ? kinds.first! : .mixedCardio
+    }
+
+    /// Starts the clock on the next set if it's cardio and its turn has come:
+    /// not while a rest runs. `turnCameAt` back-dates it to when the rest
+    /// ended, for a wake that came late.
+    func armCardioTimer(turnCameAt: Date? = nil) {
+        guard let next = nextUp, isCardio(next.exercise) else { cardioTimer = nil; return }
+        if let end = restEndsAt, end > .now { cardioTimer = nil; return }
+        guard cardioTimer?.setId != next.set.setId else { return }
+        cardioTimer = nil
+        guard isRunning else { return }
+        let late = turnCameAt.map { max(0, Date.now.timeIntervalSince($0)) } ?? 0
+        let start = max(0, elapsed() - late)
+        let watch = WatchWorkoutBridge.shared
+        cardioTimer = CardioTimer(setId: next.set.setId, startElapsed: start,
+                                  distanceBase: watch.activity?.distanceType != nil ? watch.cardio?.distance ?? 0 : nil,
+                                  seededDuration: next.set.actualDuration, seededDistance: next.set.actualDistance)
+    }
+
+    /// Starts the cardio set's clock again from now.
+    func restartCardioTimer() {
+        guard var t = cardioTimer else { return }
+        t.startElapsed = elapsed()
+        if t.distanceBase != nil { t.distanceBase = WatchWorkoutBridge.shared.cardio?.distance ?? 0 }
+        cardioTimer = t
+        refreshLiveActivity()
+    }
+
+    /// The running set's time so far.
+    func cardioSeconds(at now: Date = .now) -> Double? {
+        cardioTimer.map { max(0, elapsed(at: now) - $0.startElapsed) }
+    }
+
+    /// The running set's distance so far, when the Watch measures it.
+    var cardioDistance: Double? {
+        guard let base = cardioTimer?.distanceBase, let total = WatchWorkoutBridge.shared.cardio?.distance else { return nil }
+        return max(0, total - base)
+    }
+
+    private func fillCardio(exercise: TemplateExercise, setId: String, watchDistance: Double?) {
+        guard let t = cardioTimer, t.setId == setId else { return }
+        let seconds = (elapsed() - t.startElapsed).rounded()
+        var meters: Double?
+        if let total = watchDistance, let base = t.distanceBase { meters = max(0, total - base).rounded() }
+        update(exercise: exercise, setId: setId) { set in
+            // Typed in while it ran: what was typed stands.
+            if set.actualDuration == t.seededDuration, seconds >= 1 { set.actualDuration = seconds }
+            if set.actualDistance == t.seededDistance, let meters, meters > 0 { set.actualDistance = meters }
+        }
+        cardioTimer = nil
+    }
+
+    /// Done on a cardio set from the wrist.
+    func logCardio(setId: String, watchDistance: Double?) async {
+        guard let exercise = active?.template.blocks.joined().first(where: { ex in
+                  performance(for: ex).sets.contains { $0.setId == setId } }),
+              let set = performance(for: exercise).sets.first(where: { $0.setId == setId }),
+              !set.completed else { return }
+        if cardioTimer?.setId == setId { fillCardio(exercise: exercise, setId: setId, watchDistance: watchDistance) }
         toggleComplete(exercise: exercise, setId: setId)
         await syncNow()
     }
@@ -912,6 +1057,7 @@ final class WorkoutController {
 
     func refreshLiveActivity() {
         guard let active else { liveActivity.end(); return }
+        armCardioTimer()
         watchFiguresShownAt = .now
         liveActivity.update(name: active.templateName, state: activityState())
         pushProgressToWatch()
@@ -928,9 +1074,25 @@ final class WorkoutController {
             let sets = performance(for: next.exercise).sets
             progress.setNumber = (sets.firstIndex { $0.setId == next.set.setId } ?? 0) + 1
             progress.setCount = sets.count
+            progress.metric = AppModel.useMetricSnapshot
             // Reps and weight change on the wrist; a timed set (duration, no reps) doesn't.
             let timed = (next.set.actualDuration ?? 0) > 0 && (next.set.actualReps ?? 0) == 0
-            if !timed {
+            if isCardio(next.exercise) {
+                // The clock is the phone's; the Watch shows it and the distance since.
+                progress.setId = next.set.setId
+                let seconds = cardioSeconds() ?? 0
+                if let t = cardioTimer, isRunning {
+                    // Stable while it runs, so unchanged progress isn't resent.
+                    progress.cardioSince = Date(timeIntervalSince1970: (Date.now.timeIntervalSince1970 - seconds).rounded())
+                    progress.cardioDistanceBase = t.distanceBase
+                } else {
+                    progress.cardioSeconds = seconds.rounded()
+                    progress.cardioDistanceBase = cardioTimer?.distanceBase
+                }
+                let target = next.exercise.sets.first { $0.id == next.set.setId }
+                progress.cardioGoalSeconds = target?.targetDuration
+                progress.cardioGoalDistance = target?.targetDistance
+            } else if !timed {
                 progress.setId = next.set.setId
                 progress.reps = next.set.actualReps ?? 0
                 progress.weight = (next.set.actualWeight ?? 0) > 0 ? next.set.actualWeight : nil

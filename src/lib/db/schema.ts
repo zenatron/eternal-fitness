@@ -13,6 +13,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import { relations, sql } from 'drizzle-orm';
 import type { WorkoutTemplateData, WorkoutSessionData, ActiveWorkoutSessionData } from '@/types/workout';
+import type { HealthMetrics } from '@/lib/workout/healthMetrics';
 import type { UserPersonalRecords } from '@/types/personalRecords';
 import type { UserAchievements } from '@/types/achievements';
 import type { DashboardConfig } from '@/types/dashboard-config';
@@ -137,6 +138,12 @@ export const workoutSessions = pgTable(
     activeCalories: doublePrecision('active_calories'),
     avgHeartRate: doublePrecision('avg_heart_rate'),
     maxHeartRate: doublePrecision('max_heart_rate'),
+    /**
+     * The linked workout's cardio, when it was cardio: what it was recorded
+     * as, distance (m), climb (m), average cadence, power (W) and speed (m/s),
+     * and whether Health holds its route. The route itself stays in Health.
+     */
+    healthMetrics: jsonb('health_metrics').$type<HealthMetrics>(),
     userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
     workoutTemplateId: text('workout_template_id').references(() => workoutTemplates.id),
   },

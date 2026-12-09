@@ -1,3 +1,4 @@
+import MapKit
 import SwiftUI
 
 struct SessionDetailView: View {
@@ -12,6 +13,8 @@ struct SessionDetailView: View {
     @State private var pickingWatch = false
     /// The linked Health workout, read from Health to compare times.
     @State private var watch: ExternalWorkout?
+    /// The route the Watch recorded, from Health on this phone.
+    @State private var route: [CLLocationCoordinate2D] = []
     @State private var applyingTime = false
     @State private var keptTime = false
 
@@ -75,9 +78,20 @@ struct SessionDetailView: View {
                     HStack {
                         Figure(value: d.duration.map { Format.clock(seconds: Int($0)) } ?? "—", label: "time")
                         Figure(value: "\(d.totalSets)", label: d.totalSets == 1 ? "set" : "sets")
-                        Figure(value: Format.volumeFigure(d.totalVolume), label: Format.unit(model.useMetric))
+                        if d.totalVolume <= 0, let meters = d.healthMetrics?.distance, meters > 0 {
+                            Figure(value: CardioFormat.distance(meters, metric: model.useMetric, swim: d.healthMetrics?.activity == "swimming")
+                                        .split(separator: " ").first.map(String.init) ?? "",
+                                   label: model.useMetric ? (d.healthMetrics?.activity == "swimming" ? "m" : "km")
+                                                          : (d.healthMetrics?.activity == "swimming" ? "yd" : "mi"))
+                        } else {
+                            Figure(value: Format.volumeFigure(d.totalVolume), label: Format.unit(model.useMetric))
+                        }
                     }
                     if d.healthWorkoutId != nil { watchLine(d) }
+                    if let line = cardioLine(d) {
+                        Text(line).font(.subheadline.weight(.semibold)).monospacedDigit()
+                            .accessibilityLabel("Cardio: \(line)")
+                    }
                     if let notice = timeNotice(d) { notice }
                     if let notes = d.notes, !notes.isEmpty, !notes.hasPrefix("seed:") {
                         Text(notes).font(.body).foregroundStyle(Color(.label))
@@ -86,6 +100,15 @@ struct SessionDetailView: View {
                 .textCase(nil)
                 .foregroundStyle(Color(.label))
                 .padding(.bottom, 4)
+            }
+            if route.count > 1 {
+                Section {
+                    RouteMap(points: route)
+                        .frame(height: 220)
+                        .listRowInsets(EdgeInsets())
+                } footer: {
+                    Text("Route from Apple Health")
+                }
             }
             ForEach(d.orderedExercises, id: \.id) { item in
                 let cardio = model.exercise(item.performance.exerciseKey)?.isCardio ?? false
@@ -118,6 +141,24 @@ struct SessionDetailView: View {
             }
         }
         .scrollContentBackground(.hidden)
+    }
+
+    /// Pace or speed, climb, cadence and power, for a linked cardio workout.
+    private func cardioLine(_ d: SessionDetail) -> String? {
+        guard let m = d.healthMetrics else { return nil }
+        let style: WatchActivity.Pace? = switch m.activity {
+        case "running", "walking", "hiking": .perDistance
+        case "cycling": .speed
+        case "swimming": .per100
+        case "rowing": .per500
+        default: nil
+        }
+        let metric = model.useMetric
+        let parts = [CardioFormat.pace(m.avgSpeed, style: style, metric: metric).map { $0 + " avg" },
+                     m.elevationGain.flatMap { $0 >= 1 ? CardioFormat.climb($0, metric: metric) : nil },
+                     m.avgCadence.flatMap { $0 > 0 ? "\(Int($0.rounded())) \(style == .speed ? "rpm" : "spm")" : nil },
+                     m.avgPower.flatMap { $0 > 0 ? "\(Int($0.rounded())) W" : nil }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     /// What the linked Watch workout measured. The heart stands for Health,
@@ -230,6 +271,9 @@ struct SessionDetailView: View {
             detail = loaded
             error = nil
             watch = if let id = loaded.healthWorkoutId { await HealthSync.shared.workout(id: id) } else { nil }
+            if let id = loaded.healthWorkoutId, loaded.healthMetrics?.hasRoute != false, loaded.healthMetrics != nil {
+                route = await HealthSync.shared.route(workoutId: id).map(\.coordinate)
+            }
         } catch { self.error = error }
     }
 
@@ -626,5 +670,33 @@ struct WatchWorkoutPicker: View {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+}
+
+/// A recorded route: the line in the app's colour, a dot where it began and
+/// a flag where it ended.
+struct RouteMap: View {
+    let points: [CLLocationCoordinate2D]
+
+    var body: some View {
+        Map(initialPosition: .automatic, interactionModes: [.pan, .zoom]) {
+            MapPolyline(coordinates: points)
+                .stroke(.tint, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+            if let first = points.first {
+                Annotation("Start", coordinate: first) {
+                    Circle().fill(.green).stroke(.white, lineWidth: 2).frame(width: 12, height: 12)
+                }
+                .annotationTitles(.hidden)
+            }
+            if let last = points.last {
+                Annotation("Finish", coordinate: last) {
+                    Image(systemName: "flag.checkered").font(.caption.bold()).padding(4)
+                        .background(.background, in: .circle)
+                }
+                .annotationTitles(.hidden)
+            }
+        }
+        .mapStyle(.standard(elevation: .flat, pointsOfInterest: .excludingAll))
+        .accessibilityLabel("Map of the route")
     }
 }

@@ -23,15 +23,21 @@ nonisolated enum WatchMessage: Codable, Sendable {
     // Watch → Phone
 
     /// Sent once mirroring starts. A workout started on the Watch asks the
-    /// phone to start the Eternal one, from a template or empty.
-    case hello(startedOnWatch: Bool, templateId: String?)
+    /// phone to start the Eternal one: from a template, as one cardio
+    /// exercise (a library key), or empty.
+    case hello(startedOnWatch: Bool, templateId: String?, exerciseKey: String? = nil)
     /// Live heart rate (bpm) and active calories (kcal) so far.
     case metrics(heartRate: Double?, calories: Double?)
+    /// Live distance, speed, climb, cadence and power, on a cardio workout.
+    case cardio(WatchCardio)
     /// Buttons on the wrist.
     case completeSet
     /// Done on the wrist with the reps and weight as set there. Older phones
     /// ignore it, so the Watch only sends it when the progress offered them.
     case logSet(setId: String, reps: Int?, weight: Double?)
+    /// Done on a cardio set from the wrist, with the Watch's whole-workout
+    /// distance at that moment; the phone takes the set's share and its time.
+    case logCardio(setId: String, distance: Double?)
     case skipRest
     case addRest
     case pausedOnWatch
@@ -74,6 +80,23 @@ nonisolated struct WatchProgress: Codable, Hashable, Sendable {
     /// "Set 2 of 4" within the exercise.
     var setNumber: Int?
     var setCount: Int?
+    /// On a cardio set the phone times: when it started, shifted for pauses
+    /// (nil while paused, with `cardioSeconds` frozen), and the Watch's
+    /// distance when it started, so the set's own distance is the difference.
+    var cardioSince: Date?
+    var cardioSeconds: Double?
+    var cardioDistanceBase: Double?
+    /// The goal for the set, seconds and meters, when the template had one.
+    var cardioGoalSeconds: Double?
+    var cardioGoalDistance: Double?
+
+    var isCardioSet: Bool { cardioSince != nil || cardioSeconds != nil }
+
+    /// The set's running time at `now`.
+    func cardioElapsed(at now: Date) -> Double {
+        if let since = cardioSince { return max(0, now.timeIntervalSince(since)) }
+        return cardioSeconds ?? 0
+    }
 }
 
 /// How finely weight moves, from the weight itself: half pounds on a 15 lb
@@ -102,6 +125,14 @@ nonisolated struct WatchWorkoutResult: Codable, Hashable, Sendable {
     var activeCalories: Double?
     var avgHeartRate: Double?
     var maxHeartRate: Double?
+    /// What the Watch recorded it as, and the cardio it measured.
+    var activity: WatchActivity? = nil
+    /// Meters.
+    var distance: Double? = nil
+    var elevationGain: Double? = nil
+    var avgCadence: Double? = nil
+    var avgPower: Double? = nil
+    var hasRoute: Bool? = nil
 }
 
 /// A template the Watch can start from, sent in the phone's application context.

@@ -41,7 +41,12 @@ final class WatchWorkoutBridge: NSObject {
     enum WristAction {
         case completeSet, skipRest, addRest, pause, resume, metrics
         case logSet(setId: String, reps: Int?, weight: Double?)
+        case logCardio(setId: String, distance: Double?)
     }
+
+    /// A workout the wrist started: from a template, as one cardio exercise
+    /// (a library key), or empty.
+    struct StartRequest: Sendable { var templateId: String?; var exerciseKey: String? }
 
     /// Whether starting a workout here starts one on the Watch.
     var isEnabled: Bool = UserDefaults.standard.object(forKey: WatchWorkoutBridge.enabledKey) as? Bool ?? true {
@@ -54,16 +59,20 @@ final class WatchWorkoutBridge: NSObject {
     /// Live from the Watch while it records; nil when it isn't.
     private(set) var heartRate: Double?
     private(set) var activeCalories: Double?
+    /// Live cardio figures for the whole Watch workout, on a cardio one.
+    private(set) var cardio: WatchCardio?
+    /// What the Watch is recording the workout as.
+    var activity: WatchActivity? { tracked?.activity }
 
     /// Set by the app: what to do when the wrist asks for something.
     var onWristAction: ((WristAction) -> Void)?
     /// Set by the app: start the Eternal workout for one started on the
     /// Watch, from a template id or empty. Returns why it couldn't, or nil.
-    var onStartRequest: ((String?) async -> String?)? {
+    var onStartRequest: ((StartRequest) async -> String?)? {
         didSet {
             guard onStartRequest != nil, let request = queuedStart else { return }
             queuedStart = nil
-            Task { await startRequested(request.templateId) }
+            Task { await startRequested(request) }
         }
     }
 
@@ -75,6 +84,7 @@ final class WatchWorkoutBridge: NSObject {
         var result: WatchWorkoutResult?
         /// Whether the Watch's workout ever reached this side.
         var attached = false
+        var activity: WatchActivity?
     }
 
     private var tracked: Tracked? = UserDefaults.standard.data(forKey: WatchWorkoutBridge.stateKey)
@@ -89,7 +99,6 @@ final class WatchWorkoutBridge: NSObject {
     private var untracked: HKWorkoutSession?
     /// Its hello asked for an Eternal workout, which is being started.
     private var untrackedStarting = false
-    private struct StartRequest { var templateId: String? }
     /// A start from the wrist that arrived before the app was ready for it.
     private var queuedStart: StartRequest?
     /// Templates given before WatchConnectivity was ready, sent once it is.
@@ -114,21 +123,21 @@ final class WatchWorkoutBridge: NSObject {
 
     /// Starts, or adopts, the Watch workout for a phone workout. `key`
     /// identifies the workout: the same one its completion is sent with.
-    func start(key: String, name: String) async {
-        // Started on the wrist: its session is already here.
+    func start(key: String, name: String, activity: WatchActivity = .strength) async {
+        // Started on the wrist: its session is already here, as whatever it
+        // was started as.
         if let session = untracked {
             untracked = nil
-            tracked = Tracked(key: key, name: name, attached: true)
+            tracked = Tracked(key: key, name: name, attached: true,
+                              activity: WatchActivity(session.workoutConfiguration))
             adopt(session)
             return
         }
         if tracked?.key == key, status == .running || status == .starting { return }
         guard isEnabled, hasWatchApp, HealthSync.shared.isEnabled, HKHealthStore.isHealthDataAvailable() else { return }
-        tracked = Tracked(key: key, name: name)
+        tracked = Tracked(key: key, name: name, activity: activity)
         status = .starting
-        let config = HKWorkoutConfiguration()
-        config.activityType = .traditionalStrengthTraining
-        config.locationType = .indoor
+        let config = activity.configuration(metric: AppModel.useMetricSnapshot)
         do {
             try await store.startWatchApp(toHandle: config)
         } catch {
@@ -149,7 +158,7 @@ final class WatchWorkoutBridge: NSObject {
     func retry() async {
         guard let tracked, status == .unreachable else { return }
         status = .off
-        await start(key: tracked.key, name: tracked.name)
+        await start(key: tracked.key, name: tracked.name, activity: tracked.activity ?? .strength)
     }
 
     /// The key of the workout, if the Watch was recording it.
@@ -199,6 +208,7 @@ final class WatchWorkoutBridge: NSObject {
         status = .off
         heartRate = nil
         activeCalories = nil
+        cardio = nil
         lastProgress = nil
         startTimeout?.cancel()
     }
@@ -271,11 +281,11 @@ final class WatchWorkoutBridge: NSObject {
 
     private func received(_ message: WatchMessage, from source: HKWorkoutSession) {
         switch message {
-        case .hello(let startedOnWatch, let templateId):
+        case .hello(let startedOnWatch, let templateId, let exerciseKey):
             guard source === untracked else { return }
             if startedOnWatch {
                 untrackedStarting = true
-                Task { await startRequested(templateId) }
+                Task { await startRequested(StartRequest(templateId: templateId, exerciseKey: exerciseKey)) }
             } else {
                 untracked = nil
                 Self.send(.finish, over: source)
@@ -286,6 +296,11 @@ final class WatchWorkoutBridge: NSObject {
             activeCalories = kcal
             onWristAction?(.metrics)
         case .completeSet: if source === session { onWristAction?(.completeSet) }
+        case .cardio(let figures):
+            guard source === session else { return }
+            cardio = figures
+        case .logCardio(let setId, let distance):
+            if source === session { onWristAction?(.logCardio(setId: setId, distance: distance)) }
         case .logSet(let setId, let reps, let weight):
             if source === session { onWristAction?(.logSet(setId: setId, reps: reps, weight: weight)) }
         case .skipRest: if source === session { onWristAction?(.skipRest) }
@@ -308,12 +323,12 @@ final class WatchWorkoutBridge: NSObject {
     }
 
     /// The wrist started a workout: start the Eternal one to go with it.
-    private func startRequested(_ templateId: String?) async {
+    private func startRequested(_ request: StartRequest) async {
         guard let onStartRequest else {
-            queuedStart = StartRequest(templateId: templateId)
+            queuedStart = request
             return
         }
-        if let problem = await onStartRequest(templateId), let session = untracked {
+        if let problem = await onStartRequest(request), let session = untracked {
             // The Watch keeps recording on its own; it is saved when ended there.
             untracked = nil
             Self.send(.startFailed(problem), over: session)

@@ -216,6 +216,27 @@ struct FinishedSheet: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("From Apple Watch")
         }
+        if let watch = model.workout.lastWatchWorkout, let activity = watch.activity, activity.isCardio,
+           watch.distance != nil || watch.elevationGain != nil {
+            let metric = model.useMetric
+            HStack {
+                if let meters = watch.distance {
+                    let text = CardioFormat.distance(meters, metric: metric, swim: activity == .poolSwim).split(separator: " ")
+                    Figure(value: String(text.first ?? ""), label: String(text.last ?? ""))
+                }
+                if let meters = watch.distance, watch.activeSeconds > 0,
+                   let pace = CardioFormat.pace(meters / watch.activeSeconds, style: activity.pace, metric: metric) {
+                    let text = pace.split(separator: " ")
+                    Figure(value: String(text.first ?? ""), label: String(text.dropFirst().joined(separator: " ")))
+                }
+                if let gain = watch.elevationGain {
+                    Figure(value: CardioFormat.climb(gain, metric: metric), label: "climb")
+                }
+            }
+            .padding(.horizontal, 4)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("From Apple Watch: cardio")
+        }
         if !prs.isEmpty { records }
         if let recap = model.lastSessionRecap, !duplicate {
             RecapSections(recap: recap, records: Set(prs.map(\.exerciseName)), sessionId: result.session?.id)

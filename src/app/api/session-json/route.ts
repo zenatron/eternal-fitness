@@ -466,6 +466,7 @@ export async function GET(request: Request) {
         healthWorkoutId: true,
         healthSource: true,
         activeCalories: true,
+        healthMetrics: true,
       },
       extras: { snapshotName: snapshotNameSql.as('snapshot_name') },
       where: and(

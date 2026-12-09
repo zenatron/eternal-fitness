@@ -120,6 +120,13 @@
       "when": 1796536900000,
       "tag": "0016_health_link",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796537000000,
+      "tag": "0017_health_metrics",
+      "breakpoints": true
     }
   ]
 }

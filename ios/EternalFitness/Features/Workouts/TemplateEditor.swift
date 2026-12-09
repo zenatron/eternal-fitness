@@ -617,11 +617,20 @@ struct NumberCell: View {
 
 /// Search the library by name, muscle or equipment.
 struct ExercisePicker: View {
+    enum Kind: Hashable { case all, strength, cardio }
+
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let onPick: (LibraryExercise) -> Void
     @State private var query = ""
     @State private var muscle: String?
+    /// Strength or cardio only; opens on cardio when the workout already is.
+    @State private var kind: Kind
+
+    init(startWith kind: Kind = .all, onPick: @escaping (LibraryExercise) -> Void) {
+        self.onPick = onPick
+        _kind = State(initialValue: kind)
+    }
     @State private var creating = false
     /// Opening the picker is almost always to type a name, so the search
     /// field starts focused; a scroll puts the keyboard away for browsing.
@@ -634,7 +643,8 @@ struct ExercisePicker: View {
     private var results: [LibraryExercise] {
         let terms = query.lowercased().split(separator: " ").map(String.init)
         return model.library.filter { ex in
-            if let muscle, ex.muscles.first != muscle { return false }
+            if kind == .cardio && !ex.isCardio || kind == .strength && ex.isCardio { return false }
+            if let muscle, kind != .cardio, ex.muscles.first != muscle { return false }
             guard !terms.isEmpty else { return true }
             let haystack = ([ex.name] + ex.muscles + ex.equipment).joined(separator: " ").lowercased()
             return terms.allSatisfy { haystack.contains($0) }
@@ -651,7 +661,9 @@ struct ExercisePicker: View {
     private var yours: [LibraryExercise] {
         guard query.isEmpty, muscle == nil else { return [] }
         let keys = Set(model.templates.flatMap { $0.exercises.map(\.exerciseKey) })
-        return model.library.filter { keys.contains($0.key) }.sorted { $0.name < $1.name }
+        return model.library
+            .filter { keys.contains($0.key) && (kind == .all || (kind == .cardio) == $0.isCardio) }
+            .sorted { $0.name < $1.name }
     }
 
     /// Offered when the search names something the library lacks.
@@ -720,6 +732,11 @@ struct ExercisePicker: View {
                 else if results.isEmpty && !canCreate { ContentUnavailableView.search(text: query) }
             }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Exercise, muscle or equipment")
+            .searchScopes($kind, activation: .onSearchPresentation) {
+                Text("All").tag(Kind.all)
+                Text("Strength").tag(Kind.strength)
+                Text("Cardio").tag(Kind.cardio)
+            }
             .searchFocused($searching)
             .scrollDismissesKeyboard(.immediately)
             .onAppear {
@@ -732,14 +749,19 @@ struct ExercisePicker: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        Picker("Kind", selection: $kind) {
+                            Label("All exercises", systemImage: "list.bullet").tag(Kind.all)
+                            Label("Strength", systemImage: "dumbbell").tag(Kind.strength)
+                            Label("Cardio", systemImage: "figure.run").tag(Kind.cardio)
+                        }
                         Picker("Muscle", selection: $muscle) {
                             Text("All muscles").tag(String?.none)
                             ForEach(muscles, id: \.self) { Text($0).tag(String?.some($0)) }
                         }
                     } label: {
-                        Image(systemName: muscle == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                        Image(systemName: muscle == nil && kind == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
                     }
-                    .accessibilityLabel("Filter by muscle")
+                    .accessibilityLabel("Filter by kind or muscle")
                 }
             }
             .task { if model.library.isEmpty { await model.loadLibrary() } }
