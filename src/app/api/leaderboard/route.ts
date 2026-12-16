@@ -1,8 +1,8 @@
 import { errorResponse, successResponse } from '@/lib/api/response';
 import { getUserId } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { users, userStats } from '@/lib/db/schema';
-import { and, eq, desc, gt, isNotNull, count } from 'drizzle-orm';
+import { users, userStats, workoutSessions } from '@/lib/db/schema';
+import { and, eq, desc, gt, gte, inArray, isNotNull, count } from 'drizzle-orm';
 import { getLevel } from '@/utils/levels';
 
 export async function GET() {
@@ -74,9 +74,35 @@ export async function GET() {
       }
     }
 
+    /*
+     * The last seven days for everyone listed: when each person trained (the
+     * phone buckets these into its own days) and the XP it earned, so the crew
+     * can be ranked on this week as well as on all-time totals.
+     */
+    const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    const ids = leaderboard.map(u => u.userId);
+    const recentRows = ids.length
+      ? await db
+          .select({ userId: workoutSessions.userId, completedAt: workoutSessions.completedAt, xp: workoutSessions.xpAwarded })
+          .from(workoutSessions)
+          .where(and(inArray(workoutSessions.userId, ids), gte(workoutSessions.completedAt, since)))
+      : [];
+    const week = new Map<string, { xp: number; recent: string[] }>();
+    for (const row of recentRows) {
+      if (!row.completedAt) continue;
+      const entry = week.get(row.userId) ?? { xp: 0, recent: [] };
+      entry.xp += row.xp ?? 0;
+      entry.recent.push(row.completedAt.toISOString());
+      week.set(row.userId, entry);
+    }
+    const withWeek = leaderboard.map(u => {
+      const w = week.get(u.userId);
+      return { ...u, weekXp: w?.xp ?? 0, weekWorkouts: w?.recent.length ?? 0, recent: (w?.recent ?? []).sort() };
+    });
+
     const currentUserRank = leaderboard.find(u => u.isCurrentUser)?.rank ?? null;
 
-    return successResponse({ leaderboard, currentUserRank });
+    return successResponse({ leaderboard: withWeek, currentUserRank });
   } catch (error) {
     console.error('Leaderboard API error:', error);
     return errorResponse('Internal Server Error', 500);

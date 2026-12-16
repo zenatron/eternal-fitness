@@ -448,6 +448,15 @@ struct LogWorkoutView: View {
     @State private var error: String?
     @FocusState private var setFocus: Bool
 
+    /// A day picked on the History calendar: the workout starts dated that
+    /// evening instead of an hour ago.
+    init(day: Date? = nil) {
+        if let day, !Calendar.current.isDateInToday(day),
+           let evening = Calendar.current.date(bySettingHour: 18, minute: 0, second: 0, of: day) {
+            _date = State(initialValue: min(evening, .now))
+        }
+    }
+
     private var template: WorkoutTemplate? { model.templates.first { $0.id == templateId } }
 
     var body: some View {

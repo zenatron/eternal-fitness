@@ -6,12 +6,14 @@ import SwiftUI
 struct BodyHeatMap: View {
     let recovery: [BodyRegion: RegionRecovery]
     var selected: BodyRegion?
+    /// Set when the map is a picker: VoiceOver reads chosen or not, not recovery.
+    var chosen: Set<BodyRegion>? = nil
     var onSelect: (BodyRegion) -> Void = { _ in }
 
     var body: some View {
         HStack(alignment: .top, spacing: 4) {
-            BodyFigure(view: .front, recovery: recovery, selected: selected, onSelect: onSelect)
-            BodyFigure(view: .back, recovery: recovery, selected: selected, onSelect: onSelect)
+            BodyFigure(view: .front, recovery: recovery, selected: selected, chosen: chosen, onSelect: onSelect)
+            BodyFigure(view: .back, recovery: recovery, selected: selected, chosen: chosen, onSelect: onSelect)
         }
         // Dimming and un-dimming is a plain crossfade; nothing moves.
         .animation(.easeOut(duration: 0.18), value: selected)
@@ -24,6 +26,7 @@ private struct BodyFigure: View {
     let view: BodyView
     let recovery: [BodyRegion: RegionRecovery]
     let selected: BodyRegion?
+    let chosen: Set<BodyRegion>?
     let onSelect: (BodyRegion) -> Void
 
     @Environment(\.colorScheme) private var scheme
@@ -138,8 +141,9 @@ private struct BodyFigure: View {
             .offset(x: b.minX, y: b.minY)
             .accessibilityElement()
             .accessibilityLabel(region.label)
-            .accessibilityValue(state.map { "\($0.status.label), \(Int(($0.freshness * 100).rounded())) percent recovered" } ?? "No recent training")
-            .accessibilityAddTraits(region == selected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityValue(chosen.map { $0.contains(region) ? "Selected" : "" }
+                                ?? state.map { "\($0.status.label), \(Int(($0.freshness * 100).rounded())) percent recovered" } ?? "No recent training")
+            .accessibilityAddTraits(region == selected || chosen?.contains(region) == true ? [.isButton, .isSelected] : .isButton)
             .accessibilityAction { onSelect(region) }
             // A region drawn on both sides is announced once, from the side it lives on.
             .accessibilityHidden(!LayoutCache.isPrimary(view, region))

@@ -10,6 +10,8 @@ final class AppModel {
     let session: Session
     let api: APIClient
     let workout: WorkoutController
+    /// Gyms, the one in use, and favourite exercises; kept on this device.
+    let gyms = GymStore()
 
     var profile: Profile?
     var templates: [WorkoutTemplate] = [] {
@@ -207,6 +209,18 @@ final class AppModel {
         guard profile != nil, profile?.timeZone != tz else { return }
         struct Payload: Encodable { let timeZone: String }
         try? await api.sendIgnoringResult("PATCH", "api/profile", body: Payload(timeZone: tz))
+    }
+
+    /// Builds workouts from the library for the gym in use.
+    var builder: WorkoutBuilder {
+        WorkoutBuilder(library: library, gear: gyms.available, favorites: gyms.favoriteExercises,
+                       templates: templates, recovery: recovery)
+    }
+
+    /// The level plans start at: beginner until there's a history to say otherwise.
+    var planLevel: ExerciseTraits.Level {
+        if let raw = UserDefaults.standard.string(forKey: "planLevel"), let n = Int(raw), let l = ExerciseTraits.Level(rawValue: n) { return l }
+        return templates.isEmpty ? .beginner : .intermediate
     }
 
     func toggleFavorite(_ template: WorkoutTemplate) async {

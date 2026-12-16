@@ -12,9 +12,22 @@ struct SetEditSheet: View {
     let lastTime: LastPerformance?
 
     @AppStorage("barChoices") private var barChoicesRaw = "{}"
+    /// "one" or "rest": whether a change also goes to the sets after this one.
+    @AppStorage("setEditScope") private var scopeRaw = "one"
+
+    /// What the sheet shows and the dial moves. Edits land here first and
+    /// reach the workout a moment after the thumb stops: writing the whole
+    /// workout on every tick of the dial (to disk, the Watch and the Live
+    /// Activity) is what made it stutter on older phones.
+    @State private var draft: PerformedSet?
+    /// This set and the ones after it as they were when the sheet opened.
+    @State private var originals: [String: PerformedSet] = [:]
+    @State private var touched: Set<WorkoutController.SetField> = []
+    @State private var pending = 0
 
     private var performance: ExercisePerformance { model.workout.performance(for: exercise) }
-    private var set: PerformedSet? { performance.sets.first { $0.setId == setId } }
+    private var stored: PerformedSet? { performance.sets.first { $0.setId == setId } }
+    private var set: PerformedSet? { draft ?? stored }
     private var index: Int { (performance.sets.firstIndex { $0.setId == setId } ?? 0) + 1 }
     private var library: LibraryExercise? { model.exercise(exercise.exerciseKey) }
     private var cardio: Bool { library?.isCardio ?? (set?.actualReps == nil && set?.actualDuration != nil) }
@@ -26,6 +39,11 @@ struct SetEditSheet: View {
         guard let sets = lastTime?.sets, !sets.isEmpty else { return nil }
         return sets.indices.contains(index - 1) ? sets[index - 1] : sets[0]
     }
+    /// Later sets not done yet: what "remaining" would change.
+    private var remaining: Int {
+        performance.sets.dropFirst(index).filter { !$0.isDone }.count
+    }
+    private var following: Bool { scopeRaw == "rest" && remaining > 0 }
 
     var body: some View {
         NavigationStack {
@@ -42,10 +60,11 @@ struct SetEditSheet: View {
             .navigationSubtitle("Set \(index) of \(performance.sets.count)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { flush(); dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     if let set, !set.completed {
                         Button("Log set") {
+                            flush()
                             model.workout.toggleComplete(exercise: exercise, setId: setId)
                             dismiss()
                         }
@@ -54,24 +73,77 @@ struct SetEditSheet: View {
                 }
             }
         }
+        .onAppear {
+            draft = stored
+            originals = Dictionary(uniqueKeysWithValues: performance.sets.dropFirst(index - 1).map { ($0.setId, $0) })
+        }
+        // A quiet spell after the last change: write it.
+        .task(id: pending) {
+            guard pending > 0 else { return }
+            try? await Task.sleep(for: .milliseconds(280))
+            guard !Task.isCancelled else { return }
+            flush()
+        }
+        // Changed elsewhere (the Watch, a Live Activity button) with nothing
+        // waiting here: show the new numbers.
+        .onChange(of: stored) { _, new in
+            if let new, let draft, !dirty(draft) { self.draft = new }
+            else if let new { draft?.completed = new.completed; draft?.skipped = new.skipped }
+        }
+        .onChange(of: scopeRaw) { flush(force: true) }
+        .onDisappear { flush() }
+    }
+
+    /// Edits still only in the sheet.
+    private func dirty(_ d: PerformedSet) -> Bool {
+        guard let s = stored else { return false }
+        return d.actualReps != s.actualReps || d.actualWeight != s.actualWeight || d.actualDuration != s.actualDuration
+            || d.actualDistance != s.actualDistance || d.actualRpe != s.actualRpe
+    }
+
+    private func flush(force: Bool = false) {
+        guard let draft, force || dirty(draft) else { return }
+        model.workout.applyEdit(exercise: exercise, setId: setId, edited: draft, fields: touched,
+                                following: following, originals: originals)
+    }
+
+    /// "This set" or "This and the 2 after it", when there are sets after it.
+    @ViewBuilder
+    private var scopePicker: some View {
+        if remaining > 0 {
+            VStack(alignment: .leading, spacing: 6) {
+                Picker("Apply changes to", selection: $scopeRaw) {
+                    Text("This set").tag("one")
+                    Text(remaining == 1 ? "This + next set" : "This + \(remaining) remaining").tag("rest")
+                }
+                .pickerStyle(.segmented)
+                .sensoryFeedback(.selection, trigger: scopeRaw)
+                Text(following
+                     ? "Weight and reps you change here also go to the \(remaining == 1 ? "next set" : "\(remaining) sets after this one")."
+                     : "Only this set changes. Later sets keep their numbers.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .contentTransition(.opacity)
+            }
+        }
     }
 
     @ViewBuilder
     private func liftEditor(_ set: PerformedSet) -> some View {
         let weight = set.actualWeight ?? 0
         let reps = set.actualReps ?? 0
-        SetHero(weight: weight, reps: reps, metric: metric, context: heroContext(set)) { w in change { $0.actualWeight = w } }
+        SetHero(weight: weight, reps: reps, metric: metric, context: heroContext(set)) { w in change(.weight) { $0.actualWeight = w } }
             .padding(.top, 8)
+        scopePicker
         Ruler(title: "Reps", value: Double(reps), range: 0...100, spacing: 34,
               unit: { _ in "reps" }, step: { _ in 1 }, scale: { _ in .init(mid: 0, major: 5) }, labelsEveryTick: true) { r in
-            change { $0.actualReps = Int(r) }
+            change(.reps) { $0.actualReps = Int(r) }
         }
         Ruler(title: "Weight", value: weight, range: 0...(metric ? 500 : 1100), spacing: 16,
               unit: { _ in Format.unit(metric) }, step: { WeightSteps.step(for: $0, metric: metric) },
               scale: { WeightSteps.scale(for: $0, metric: metric) }) { w in
-            change { $0.actualWeight = w }
+            change(.weight) { $0.actualWeight = w }
         }
-        EffortChips(rpe: set.actualRpe) { rpe in change { $0.actualRpe = rpe } }
+        EffortChips(rpe: set.actualRpe) { rpe in change(.rpe) { $0.actualRpe = rpe } }
         if barbell, weight > 0 {
             PlatesView(target: weight, metric: metric, barId: barBinding)
         }
@@ -79,19 +151,20 @@ struct SetEditSheet: View {
 
     @ViewBuilder
     private func cardioEditor(_ set: PerformedSet) -> some View {
+        scopePicker
         BigStepper(title: "Time", value: Format.clock(seconds: Int(set.actualDuration ?? 0)),
-                   decrement: { change { $0.actualDuration = max(0, ($0.actualDuration ?? 0) - 30) } },
-                   increment: { change { $0.actualDuration = ($0.actualDuration ?? 0) + 30 } },
+                   decrement: { change(.duration) { $0.actualDuration = max(0, ($0.actualDuration ?? 0) - 30) } },
+                   increment: { change(.duration) { $0.actualDuration = ($0.actualDuration ?? 0) + 30 } },
                    wheel: WheelSpec(label: "Time", range: 0...10_800, step: 30, current: set.actualDuration ?? 0,
                                     display: { Format.clock(seconds: Int($0)) },
-                                    pick: { v in change { $0.actualDuration = v } }))
+                                    pick: { v in change(.duration) { $0.actualDuration = v } }))
         BigStepper(title: "Distance", value: Format.distance(meters: set.actualDistance ?? 0, metric: metric),
-                   decrement: { change { $0.actualDistance = max(0, ($0.actualDistance ?? 0) - distanceStep) } },
-                   increment: { change { $0.actualDistance = ($0.actualDistance ?? 0) + distanceStep } },
+                   decrement: { change(.distance) { $0.actualDistance = max(0, ($0.actualDistance ?? 0) - distanceStep) } },
+                   increment: { change(.distance) { $0.actualDistance = ($0.actualDistance ?? 0) + distanceStep } },
                    wheel: WheelSpec(label: "Distance", range: 0...(distanceStep * 300), step: distanceStep,
                                     current: set.actualDistance ?? 0,
                                     display: { Format.distance(meters: $0, metric: metric) },
-                                    pick: { v in change { $0.actualDistance = v } }))
+                                    pick: { v in change(.distance) { $0.actualDistance = v } }))
         if let last = lastTime, !last.sets.isEmpty {
             Text("Last time: " + last.summary(cardio: true, metric: metric, limit: 5))
                 .font(.footnote).foregroundStyle(.secondary)
@@ -109,8 +182,12 @@ struct SetEditSheet: View {
         return SetHero.Context(last: last, e1rm: e1rm, beats: (best ?? 0) > 0 && (e1rm ?? 0) > (best ?? 0) * 1.005)
     }
 
-    private func change(_ f: (inout PerformedSet) -> Void) {
-        model.workout.update(exercise: exercise, setId: setId, f)
+    private func change(_ field: WorkoutController.SetField, _ f: (inout PerformedSet) -> Void) {
+        guard var d = draft ?? stored else { return }
+        f(&d)
+        draft = d
+        touched.insert(field)
+        pending += 1
     }
 
     private var barBinding: Binding<String> {

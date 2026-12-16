@@ -172,6 +172,11 @@ final class WorkoutController {
         try await start(templateId: Self.adhocTemplateId, name: name, data: data)
     }
 
+    /// A built plan, started without saving it as a template first.
+    func startPlan(name: String, data: TemplateData) async throws {
+        try await start(templateId: Self.adhocTemplateId, name: name, data: data)
+    }
+
     /// A run, ride or swim on its own: one cardio exercise, named for it.
     func startCardio(_ lib: LibraryExercise) async throws {
         let exercise = TemplateExercise(id: "exercise-\(Int(Date.now.timeIntervalSince1970 * 1000))", exerciseKey: lib.key,
@@ -580,6 +585,41 @@ final class WorkoutController {
         session.performance[exercise.id] = perf
         commit(session)
         refreshLiveActivity()
+    }
+
+    /// The numbers the set editor changes.
+    enum SetField: Hashable, Sendable { case reps, weight, duration, distance, rpe }
+
+    /// Writes what the set editor holds, in one save however many ticks the
+    /// dial moved. `following` copies the changed numbers to every later set
+    /// not yet done; off, those sets get back what they had when the editor
+    /// opened (`originals`), so switching it back is an undo.
+    func applyEdit(exercise: TemplateExercise, setId: String, edited: PerformedSet, fields: Set<SetField>,
+                   following: Bool, originals: [String: PerformedSet]) {
+        guard var session = active else { return }
+        var perf = session.performance[exercise.id] ?? Self.seed(exercise)
+        guard let i = perf.sets.firstIndex(where: { $0.setId == setId }) else { return }
+        func copy(_ fields: Set<SetField>, from src: PerformedSet, to dst: inout PerformedSet) {
+            if fields.contains(.reps) { dst.actualReps = src.actualReps }
+            if fields.contains(.weight) { dst.actualWeight = src.actualWeight }
+            if fields.contains(.duration) { dst.actualDuration = src.actualDuration }
+            if fields.contains(.distance) { dst.actualDistance = src.actualDistance }
+            if fields.contains(.rpe) { dst.actualRpe = src.actualRpe }
+        }
+        copy([.reps, .weight, .duration, .distance, .rpe], from: edited, to: &perf.sets[i])
+        // Effort belongs to the set that was lifted, never copied forward.
+        let carried = fields.subtracting([.rpe])
+        for j in perf.sets.indices where j > i && !perf.sets[j].isDone {
+            if following {
+                copy(carried, from: edited, to: &perf.sets[j])
+            } else if let before = originals[perf.sets[j].setId] {
+                copy([.reps, .weight, .duration, .distance], from: before, to: &perf.sets[j])
+            }
+        }
+        perf.totalVolume = Volume.sets(perf.sets, perSide: exercise.perSide)
+        guard perf != session.performance[exercise.id] else { return }
+        session.performance[exercise.id] = perf
+        commit(session)
     }
 
     /// Gives every later set that isn't done yet this set's numbers.

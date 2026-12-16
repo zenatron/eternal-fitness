@@ -175,6 +175,10 @@ nonisolated struct Leaderboard: Decodable, Sendable {
         var level: Int
         var totalWorkouts: Int
         var isCurrentUser: Bool
+        /// The last seven days; absent from servers older than the crew redesign.
+        var weekXp: Int?
+        var weekWorkouts: Int?
+        var recent: [Date]?
         var id: String { userId }
     }
     var leaderboard: [Entry]

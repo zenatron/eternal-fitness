@@ -113,6 +113,10 @@ struct TemplateEditor: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     let template: WorkoutTemplate?
+    /// A built plan to start from, for "Edit before saving".
+    var seed: (name: String, difficulty: String, exercises: [TemplateDraft.DraftExercise])? = nil
+    /// Called after a save, so a plan sheet underneath can close too.
+    var onSaved: () -> Void = {}
 
     typealias DraftSet = TemplateDraft.DraftSet
     typealias DraftExercise = TemplateDraft.DraftExercise
@@ -424,6 +428,13 @@ struct TemplateEditor: View {
                     },
                     supersetGroup: data?.superset(containing: ex.id)?.id)
             }
+        } else if let seed {
+            name = seed.name
+            difficulty = seed.difficulty
+            exercises = seed.exercises
+            // A built plan is unsaved work: closing it asks first.
+            initial = "seed"
+            return
         }
         initial = fingerprint
     }
@@ -442,6 +453,7 @@ struct TemplateEditor: View {
                 try await model.api.sendIgnoringResult("POST", "api/template/create", body: body)
             }
             await model.loadTemplates()
+            onSaved()
             dismiss()
         } catch {
             self.error = error.localizedDescription
@@ -612,159 +624,5 @@ struct NumberCell: View {
 
     private func render(_ v: Double) -> String {
         v == 0 ? "" : Format.number(v, maxFraction: decimals ? 2 : 0)
-    }
-}
-
-/// Search the library by name, muscle or equipment.
-struct ExercisePicker: View {
-    enum Kind: Hashable { case all, strength, cardio }
-
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    let onPick: (LibraryExercise) -> Void
-    @State private var query = ""
-    @State private var muscle: String?
-    /// Strength or cardio only; opens on cardio when the workout already is.
-    @State private var kind: Kind
-
-    init(startWith kind: Kind = .all, onPick: @escaping (LibraryExercise) -> Void) {
-        self.onPick = onPick
-        _kind = State(initialValue: kind)
-    }
-    @State private var creating = false
-    /// Opening the picker is almost always to type a name, so the search
-    /// field starts focused; a scroll puts the keyboard away for browsing.
-    @FocusState private var searching: Bool
-
-    private var muscles: [String] {
-        Array(Set(model.library.compactMap(\.muscles.first))).sorted()
-    }
-
-    private var results: [LibraryExercise] {
-        let terms = query.lowercased().split(separator: " ").map(String.init)
-        return model.library.filter { ex in
-            if kind == .cardio && !ex.isCardio || kind == .strength && ex.isCardio { return false }
-            if let muscle, kind != .cardio, ex.muscles.first != muscle { return false }
-            guard !terms.isEmpty else { return true }
-            let haystack = ([ex.name] + ex.muscles + ex.equipment).joined(separator: " ").lowercased()
-            return terms.allSatisfy { haystack.contains($0) }
-        }
-        .sorted { a, b in
-            let q = query.lowercased()
-            let ap = a.name.lowercased().hasPrefix(q), bp = b.name.lowercased().hasPrefix(q)
-            return ap != bp ? ap : a.name < b.name
-        }
-    }
-
-    /// What the person already trains, so the usual lifts are one tap away
-    /// instead of a scroll through the whole library.
-    private var yours: [LibraryExercise] {
-        guard query.isEmpty, muscle == nil else { return [] }
-        let keys = Set(model.templates.flatMap { $0.exercises.map(\.exerciseKey) })
-        return model.library
-            .filter { keys.contains($0.key) && (kind == .all || (kind == .cardio) == $0.isCardio) }
-            .sorted { $0.name < $1.name }
-    }
-
-    /// Offered when the search names something the library lacks.
-    private var canCreate: Bool {
-        let name = query.trimmingCharacters(in: .whitespaces)
-        return name.count >= 2 && !model.library.contains { $0.name.caseInsensitiveCompare(name) == .orderedSame }
-    }
-
-    private func row(_ ex: LibraryExercise) -> some View {
-        Button {
-            onPick(ex)
-            dismiss()
-        } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(ex.name).foregroundStyle(.primary)
-                Text((ex.muscles.prefix(2) + ex.equipment.prefix(1)).joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(.rect)
-        }
-        // A list of names, not a list of amber buttons: the row is the target.
-        .buttonStyle(.plain)
-        .listRowBackground(Theme.card)
-        .swipeActions {
-            if ex.isCustom {
-                Button("Delete", role: .destructive) { Task { await model.deleteExercise(ex) } }
-            }
-        }
-    }
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if !yours.isEmpty {
-                    Section("From your workouts") {
-                        ForEach(yours) { row($0) }
-                    }
-                }
-                Section(yours.isEmpty ? "" : "All exercises") {
-                    ForEach(results) { row($0) }
-                }
-                if canCreate {
-                    Section {
-                        Button {
-                            creating = true
-                        } label: {
-                            Label("New exercise “\(query.trimmingCharacters(in: .whitespaces))”", systemImage: "plus.circle")
-                        }
-                        .listRowBackground(Theme.card)
-                    } footer: {
-                        Text("Not in the library? Add it, and it's yours in every workout from now on.")
-                    }
-                }
-            }
-            .sheet(isPresented: $creating) {
-                NewExerciseView(name: query.trimmingCharacters(in: .whitespaces)) { created in
-                    onPick(created)
-                    dismiss()
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .background(Theme.background)
-            .overlay {
-                if model.library.isEmpty { ProgressView() }
-                else if results.isEmpty && !canCreate { ContentUnavailableView.search(text: query) }
-            }
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Exercise, muscle or equipment")
-            .searchScopes($kind, activation: .onSearchPresentation) {
-                Text("All").tag(Kind.all)
-                Text("Strength").tag(Kind.strength)
-                Text("Cardio").tag(Kind.cardio)
-            }
-            .searchFocused($searching)
-            .scrollDismissesKeyboard(.immediately)
-            .onAppear {
-                // After the sheet has risen, so the keyboard doesn't fight the presentation.
-                Task { try? await Task.sleep(for: .milliseconds(350)); searching = true }
-            }
-            .navigationTitle("Add exercise")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Picker("Kind", selection: $kind) {
-                            Label("All exercises", systemImage: "list.bullet").tag(Kind.all)
-                            Label("Strength", systemImage: "dumbbell").tag(Kind.strength)
-                            Label("Cardio", systemImage: "figure.run").tag(Kind.cardio)
-                        }
-                        Picker("Muscle", selection: $muscle) {
-                            Text("All muscles").tag(String?.none)
-                            ForEach(muscles, id: \.self) { Text($0).tag(String?.some($0)) }
-                        }
-                    } label: {
-                        Image(systemName: muscle == nil && kind == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
-                    }
-                    .accessibilityLabel("Filter by kind or muscle")
-                }
-            }
-            .task { if model.library.isEmpty { await model.loadLibrary() } }
-        }
     }
 }

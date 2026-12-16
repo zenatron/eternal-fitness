@@ -1,5 +1,9 @@
 import SwiftUI
 
+/// Three ways to a workout on one screen, for three kinds of people: say what
+/// you want in a sentence, take what today's recovery suggests, or pick one
+/// you've saved. Someone with nothing saved yet sees the starter workouts
+/// first; once they have their own, those lead and the starters move down.
 struct WorkoutsView: View {
     @Environment(AppModel.self) private var model
     let openWorkout: () -> Void
@@ -11,9 +15,24 @@ struct WorkoutsView: View {
     @Namespace private var zoom
     @State private var startError: String?
 
+    @State private var ask = ""
+    @FocusState private var asking: Bool
+    @State private var planSheet: PlanSheet?
+    @State private var pickingMuscles = false
+    @State private var managingGyms = false
+    @State private var today: [(plan: Plan, readiness: Double)] = []
+    @State private var starters: [(starter: Starter, plan: Plan, swapped: Int)] = []
+
     enum EditorTarget: Identifiable {
         case new, edit(WorkoutTemplate)
         var id: String { if case .edit(let t) = self { t.id } else { "new" } }
+    }
+
+    struct PlanSheet: Identifiable {
+        let id = UUID()
+        let plan: Plan
+        var understood: [PlanParser.Understood] = []
+        var rebuildable = true
     }
 
     private var filtered: [WorkoutTemplate] {
@@ -24,37 +43,47 @@ struct WorkoutsView: View {
         }
     }
 
+    /// What the suggestions and starters depend on; they rebuild when it changes.
+    private var inputs: [String] {
+        [String(model.library.count), String(model.templates.count), model.gyms.current?.id.uuidString ?? "",
+         model.gyms.available.map { $0.map(\.rawValue).sorted().joined() } ?? "all",
+         String(model.gyms.favoriteExercises.count), String(model.planLevel.rawValue),
+         model.recovery.values.map { String(Int($0.freshness * 20)) }.sorted().joined()]
+    }
+
     var body: some View {
         NavigationStack {
             List {
+                let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
+                if !searching {
+                    Section { composer }
+                        .listRowBackground(Theme.card)
+                    if model.templates.isEmpty && loaded { startersSection }
+                    if !today.isEmpty { todaySection }
+                }
                 let favorites = filtered.filter(\.favorite)
                 let rest = filtered.filter { !$0.favorite }
                 if !favorites.isEmpty {
                     Section("Favorites") { ForEach(favorites) { row($0) } }
                 }
                 if !rest.isEmpty {
-                    Section(favorites.isEmpty ? "" : "All workouts") { ForEach(rest) { row($0) } }
+                    Section(favorites.isEmpty ? "Your workouts" : "All workouts") { ForEach(rest) { row($0) } }
                 }
+                if !searching && !model.templates.isEmpty { startersSection }
             }
             .overlay {
-                if model.templates.isEmpty && loaded {
-                    ContentUnavailableView {
-                        Label("No workouts yet", systemImage: "dumbbell")
-                    } description: {
-                        Text("Build one from the exercise library, or just start lifting and save it afterwards.")
-                    } actions: {
-                        Button("New workout") { editing = .new }.buttonStyle(.borderedProminent)
-                        Button("Start empty workout") { Task { await startEmpty() } }
-                    }
-                } else if !query.isEmpty && filtered.isEmpty {
+                if !query.isEmpty && filtered.isEmpty {
                     ContentUnavailableView.search(text: query)
                 }
             }
+            .listSectionSpacing(18)
             .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.immediately)
             .background(Theme.background)
             .navigationTitle("Workouts")
-            .searchable(text: $query, prompt: "Workouts or exercises")
+            .searchable(text: $query, prompt: "Your workouts or exercises")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) { gymMenu }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button { editing = .new } label: { Label("New workout", systemImage: "square.and.pencil") }
@@ -70,14 +99,41 @@ struct WorkoutsView: View {
                 TemplateDetailView(templateId: $0.id, openWorkout: openWorkout)
                     .navigationTransition(.zoom(sourceID: $0.id, in: zoom))
             }
-            .refreshable { await model.loadTemplates() }
-            .task { await model.loadTemplates(); loaded = true }
+            .refreshable { await model.loadTemplates(); await model.loadRecovery() }
+            .task {
+                await model.loadTemplates()
+                if model.library.isEmpty { await model.loadLibrary() }
+                loaded = true
+                if model.gyms.gyms.contains(where: \.isPinned), let here = await GymLocator.shared.locate(askingPermission: false) {
+                    model.gyms.arrive(at: here)
+                }
+            }
+            .task(id: inputs) { rebuildSuggestions() }
             .sheet(item: $editing) { target in
                 switch target {
                 case .new: TemplateEditor(template: nil)
                 case .edit(let t): TemplateEditor(template: t)
                 }
             }
+            .sheet(item: $planSheet) { sheet in
+                NavigationStack {
+                    PlanView(plan: sheet.plan, understood: sheet.understood, rebuildable: sheet.rebuildable, openWorkout: openWorkout)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) { Button("Close") { planSheet = nil } }
+                        }
+                }
+                .presentationBackground(Theme.background)
+            }
+            .sheet(isPresented: $pickingMuscles) {
+                NavigationStack {
+                    MusclePlanView(openWorkout: { pickingMuscles = false; openWorkout() })
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) { Button("Close") { pickingMuscles = false } }
+                        }
+                }
+                .presentationBackground(Theme.background)
+            }
+            .sheet(isPresented: $managingGyms) { GymsView() }
             .alert("Couldn't start", isPresented: Binding(get: { startError != nil }, set: { if !$0 { startError = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(startError ?? "") }
@@ -90,6 +146,184 @@ struct WorkoutsView: View {
             }
         }
     }
+
+    // MARK: Gym
+
+    private var gymMenu: some View {
+        Menu {
+            if !model.gyms.gyms.isEmpty {
+                Picker("Gym", selection: Binding(get: { model.gyms.current?.id }, set: { id in
+                    model.gyms.select(model.gyms.gyms.first { $0.id == id })
+                })) {
+                    ForEach(model.gyms.gyms) { g in
+                        Label(g.name, systemImage: g.isPinned ? "mappin.circle" : "building.2").tag(Optional(g.id))
+                    }
+                }
+            }
+            Button { managingGyms = true } label: {
+                Label(model.gyms.gyms.isEmpty ? "Set up your gym" : "Edit gyms", systemImage: "slider.horizontal.3")
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: model.gyms.pickedByLocation ? "location.fill" : "mappin.and.ellipse")
+                    .font(.caption.weight(.semibold))
+                Text(model.gyms.current?.name ?? "Set up your gym")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                Image(systemName: "chevron.down").font(.caption2.weight(.bold))
+            }
+            .padding(.horizontal, 8)
+            .fixedSize()
+        }
+        .accessibilityLabel("Gym: \(model.gyms.current?.name ?? "any gym")")
+    }
+
+    // MARK: Composer
+
+    private static let examples = [
+        "30 min chest and triceps, dumbbells only",
+        "Legs, I'm a beginner, bad knees",
+        "Quick full body with a cardio finisher",
+    ]
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .bottom, spacing: 10) {
+                TextField("What do you feel like training?", text: $ask, axis: .vertical)
+                    .font(.title3.weight(.medium))
+                    .lineLimit(1...4)
+                    .focused($asking)
+                    .submitLabel(.go)
+                    .onSubmit(build)
+                    .onChange(of: ask) { _, new in
+                        // Return in a vertical field arrives as a newline: treat it as Go.
+                        if new.contains("\n") { ask = new.replacingOccurrences(of: "\n", with: ""); build() }
+                    }
+                if !ask.trimmingCharacters(in: .whitespaces).isEmpty {
+                    Button(action: build) {
+                        Image(systemName: "arrow.up")
+                            .font(.body.weight(.bold))
+                            .frame(width: 34, height: 34)
+                            .foregroundStyle(model.accent.onAccent)
+                            .background(.tint, in: .circle)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Build workout")
+                    .transition(.scale.combined(with: .opacity))
+                }
+            }
+            .animation(.snappy, value: ask.isEmpty)
+
+            if asking && ask.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Self.examples, id: \.self) { example in
+                        Button {
+                            ask = example
+                            build()
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "text.quote").font(.caption).foregroundStyle(.tertiary)
+                                Text(example).font(.subheadline).foregroundStyle(.secondary)
+                                Spacer(minLength: 0)
+                            }
+                            .frame(minHeight: 36)
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .transition(.opacity)
+            } else {
+                HStack(spacing: 8) {
+                    composerButton("Pick muscles", symbol: "figure.arms.open") { pickingMuscles = true }
+                    composerButton("From scratch", symbol: "square.and.pencil") { editing = .new }
+                }
+                .transition(.opacity)
+            }
+        }
+        .padding(.vertical, 6)
+        .animation(.snappy, value: asking)
+    }
+
+    private func composerButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol).foregroundStyle(.tint)
+                Text(title)
+            }
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .background(Theme.cardRaised, in: .rect(cornerRadius: 12, style: .continuous))
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func build() {
+        let text = ask.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        let (request, understood) = PlanParser.parse(text, base: PlanRequest(level: model.planLevel))
+        let plan = model.builder.build(request)
+        asking = false
+        planSheet = PlanSheet(plan: plan, understood: understood)
+    }
+
+    // MARK: Today
+
+    private var todaySection: some View {
+        Section {
+            ForEach(today, id: \.plan.id) { item in
+                Button { planSheet = PlanSheet(plan: item.plan) } label: {
+                    PlanRow(plan: item.plan, recovery: model.recovery, readiness: item.readiness)
+                }
+                .buttonStyle(.plain)
+                .listRowBackground(Theme.card)
+            }
+        } header: {
+            Text("Built for today")
+        } footer: {
+            Text("From what's recovered and what \(model.gyms.current?.name ?? "your gym") has.")
+        }
+    }
+
+    // MARK: Starters
+
+    private var startersSection: some View {
+        Section {
+            ForEach(starters, id: \.starter.id) { s in
+                Button { planSheet = PlanSheet(plan: s.plan, rebuildable: false) } label: {
+                    StarterRow(starter: s.starter, plan: s.plan, swapped: s.swapped)
+                }
+                .buttonStyle(.plain)
+                .listRowBackground(Theme.card)
+            }
+        } header: {
+            Text(model.templates.isEmpty ? "Start here" : "Starter workouts")
+        } footer: {
+            if model.templates.isEmpty {
+                Text("Short, proven sessions with lifts that are easy to learn. Start one as it is, or save it and make it yours.")
+            }
+        }
+    }
+
+    private func rebuildSuggestions() {
+        guard !model.library.isEmpty else { return }
+        let builder = model.builder
+        today = model.recovery.isEmpty ? [] : builder.suggestions(level: model.planLevel)
+        starters = Starter.all.map { s in
+            let built = s.plan(using: builder)
+            return (s, built.plan, built.swapped)
+        }
+        // Lifts the gym can't do much of drop to the end; nothing is hidden.
+        .sorted { a, b in
+            let fa = a.swapped * 2 + (a.plan.items.count < 4 ? 10 : 0), fb = b.swapped * 2 + (b.plan.items.count < 4 ? 10 : 0)
+            return fa != fb ? fa < fb : (Starter.all.firstIndex(of: a.starter) ?? 0) < (Starter.all.firstIndex(of: b.starter) ?? 0)
+        }
+    }
+
+    // MARK: Saved
 
     private func row(_ t: WorkoutTemplate) -> some View {
         NavigationLink(value: t) {
@@ -132,6 +366,81 @@ struct WorkoutsView: View {
         model.templates.removeAll { $0.id == t.id }
         try? await model.api.sendIgnoringResult("DELETE", "api/template/\(t.id)")
         await model.loadTemplates()
+    }
+}
+
+/// A built suggestion: why it's on offer today, and how it lands on the body.
+private struct PlanRow: View {
+    let plan: Plan
+    let recovery: [BodyRegion: RegionRecovery]
+    let readiness: Double
+
+    private var load: [BodyRegion: Double] {
+        var load: [BodyRegion: Double] = [:]
+        for item in plan.items {
+            for (k, w) in item.exercise.regions { if let r = BodyRegion(rawValue: k) { load[r, default: 0] += w * Double(item.sets) } }
+        }
+        return load
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(plan.name).font(.title3.weight(.semibold))
+                    Text("\(plan.subtitle) · \(Format.count(plan.items.count, "exercise")) · about \(plan.minutes) min")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                VStack(alignment: .trailing, spacing: 0) {
+                    Text("\(Int((readiness * 100).rounded()))%").font(.figure(.title2)).monospacedDigit()
+                    Text("ready").font(.caption2).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(Int((readiness * 100).rounded())) percent recovered")
+            }
+            MuscleStrip(load: load, recovery: recovery)
+        }
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect)
+    }
+}
+
+private struct StarterRow: View {
+    let starter: Starter
+    let plan: Plan
+    let swapped: Int
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: starter.symbol)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(.tint)
+                .frame(width: 44, height: 44)
+                .background(.tint.opacity(0.12), in: .rect(cornerRadius: 12, style: .continuous))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(starter.name).font(.body.weight(.semibold))
+                Text(starter.pitch).font(.subheadline).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 6) {
+                    Text("\(plan.minutes) min · \(Format.count(plan.items.count, "lift"))")
+                    if swapped > 0 {
+                        Text("·")
+                        Text("\(swapped) swapped for your gym").foregroundStyle(.tint)
+                    }
+                }
+                .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                .padding(.top, 2)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                .padding(.top, 14)
+        }
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect)
     }
 }
 
