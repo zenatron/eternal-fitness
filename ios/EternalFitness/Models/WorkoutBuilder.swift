@@ -334,16 +334,18 @@ nonisolated struct WorkoutBuilder {
     /// hot drops down the list.
     func suggestions(level: ExerciseTraits.Level, minutes: Int = 45) -> [(plan: Plan, readiness: Double)] {
         let splits: [Split] = [.push, .pull, .legs, .upper, .lower, .fullBody]
-        let scored = splits.map { split -> (Split, Double) in
+        let ready: [(Split, Double)] = splits.map { split -> (Split, Double) in
             let f = split.regions.map { recovery[$0]?.freshness ?? 1 }
             let mean = f.reduce(0, +) / Double(f.count)
             // The tiredest muscle counts double: one sore group spoils the day.
             return (split, (mean * 2 + (f.min() ?? 1)) / 3)
         }
-        .sorted { a, b in
+        let scored = ready.sorted { (a: (Split, Double), b: (Split, Double)) -> Bool in
             // Among equally fresh splits, the narrower one is the better suggestion:
             // when everything's rested, Push beats Full body for variety's sake.
-            abs(a.1 - b.1) > 0.04 ? a.1 > b.1 : a.0.regions.count < b.0.regions.count
+            let gap: Double = a.1 - b.1
+            if abs(gap) > 0.04 { return gap > 0 }
+            return a.0.regions.count < b.0.regions.count
         }
         var out: [(Plan, Double)] = []
         var covered = Set<BodyRegion>()
