@@ -1,6 +1,7 @@
 import './globals.css';
+import './fonts/extended.css';
 import type { Metadata, Viewport } from 'next';
-import { Oswald, Manrope } from 'next/font/google';
+import localFont from 'next/font/local';
 import { Providers } from '@/components/Providers';
 import { ThemeHandler } from '@/components/theme/ThemeHandler';
 import { AccentProvider } from '@/components/theme/AccentProvider';
@@ -19,18 +20,20 @@ import { SafeAreaDebug } from '@/components/pwa/SafeAreaDebug';
 import { SPLASH_SCREENS, splashMediaQuery, EMIT_SPLASH_LINKS } from './splash-screens';
 import { ACCENT_PREPAINT_SCRIPT } from '@/types/theme';
 
-const displayFont = Oswald({
-  subsets: ['latin'],
+// Local files, not next/font/google: that downloads the fonts on every build, and
+// a bad answer from Google failed the build. Other alphabets: fonts/extended.css.
+const displayFont = localFont({
+  src: './fonts/oswald-latin.woff2',
   variable: '--font-display',
   display: 'swap',
-  weight: ['400', '500', '600', '700'],
+  weight: '400 700',
 });
 
-const bodyFont = Manrope({
-  subsets: ['latin'],
+const bodyFont = localFont({
+  src: './fonts/manrope-latin.woff2',
   variable: '--font-body',
   display: 'swap',
-  weight: ['400', '500', '600', '700', '800'],
+  weight: '400 800',
 });
 
 export const metadata: Metadata = {

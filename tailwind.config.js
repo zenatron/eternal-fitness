@@ -14,8 +14,8 @@ module.exports = {
   theme: {
     extend: {
       fontFamily: {
-        display: ['var(--font-display)', 'sans-serif'],
-        body: ['var(--font-body)', 'sans-serif'],
+        display: ['"Oswald Extended"', 'var(--font-display)', 'sans-serif'],
+        body: ['"Manrope Extended"', 'var(--font-body)', 'sans-serif'],
       },
       colors: {
         /*
