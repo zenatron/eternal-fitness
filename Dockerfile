@@ -1,10 +1,6 @@
 FROM oven/bun:1 AS base
 WORKDIR /app
 
-FROM base AS deps
-COPY package.json bun.lock ./
-RUN bun install --frozen-lockfile --production
-
 FROM base AS builder
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
@@ -38,11 +34,16 @@ COPY --from=builder --chown=nextjs:nodejs /app/scripts ./scripts
 # resolves them. Source only, ~2 MB; the server never reads it.
 COPY --from=builder --chown=nextjs:nodejs /app/src ./src
 COPY --from=builder --chown=nextjs:nodejs /app/tsconfig.json ./tsconfig.json
-# The standalone bundle traces its own runtime dependencies into
-# .next/standalone/node_modules. This copy exists for ONE consumer:
-# scripts/migrate.ts, which the entrypoint runs before boot and which the
-# tracer never saw. (bun server.js is the launch path — see entrypoint.sh.)
-COPY --from=deps --chown=nextjs:nodejs /app/node_modules ./node_modules
+# The standalone bundle carries its own runtime dependencies in
+# .next/standalone/node_modules. The scripts run outside that bundle, and these
+# two packages (neither has dependencies) are all they import, so ship them and
+# not the whole node_modules: that was 178 MB per platform, uploaded again on
+# every release. A script that needs another package needs a line here.
+COPY --from=builder --chown=nextjs:nodejs /app/node_modules/drizzle-orm ./node_modules/drizzle-orm
+COPY --from=builder --chown=nextjs:nodejs /app/node_modules/postgres ./node_modules/postgres
+# Next's image optimizer uses its own, older sharp, and the tracer leaves that
+# copy's native library out. Without it /_next/image quietly serves originals.
+COPY --from=builder --chown=nextjs:nodejs /app/node_modules/next/node_modules/sharp ./node_modules/next/node_modules/sharp
 COPY --from=builder --chown=nextjs:nodejs /app/package.json ./package.json
 
 USER nextjs

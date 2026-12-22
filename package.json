@@ -20,8 +20,8 @@
     "test:watch": "bun test --watch",
     "test:coverage": "bun test --coverage",
     "docker:builder": "docker buildx create --name eternal-fitness --driver docker-container --bootstrap",
-    "docker:build": "docker buildx build --builder eternal-fitness --platform linux/amd64,linux/arm64 -t zenatron/eternal-fitness:v$npm_package_version -t zenatron/eternal-fitness:latest --push .",
-    "docker:push": "echo 'multi-arch images are pushed by docker:build (--push); docker:push is a no-op'",
+    "docker:build": "docker buildx build --builder eternal-fitness --platform linux/amd64,linux/arm64 -t zenatron/eternal-fitness:v$npm_package_version -t zenatron/eternal-fitness:latest --output type=registry,compression=gzip,force-compression=true .",
+    "docker:push": "echo 'multi-arch images are pushed by docker:build; docker:push is a no-op'",
     "docker:release": "bun run docker:build",
     "db:seed-dev": "bun run scripts/seed-dev-history.ts"
   },
