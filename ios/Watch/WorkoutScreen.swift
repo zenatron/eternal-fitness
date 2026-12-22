@@ -173,7 +173,7 @@ private struct SetPage: View {
                 .font(.system(.title, design: .rounded).weight(.semibold)).monospacedDigit()
                 .foregroundStyle(forge)
             HStack {
-                Button("+30s") { manager.addRest() }
+                Button("+\(Int(RestStep.seconds))s") { manager.addRest() }
                 Button("Skip") { manager.skipRest() }.tint(forge)
             }
             .buttonStyle(.bordered)

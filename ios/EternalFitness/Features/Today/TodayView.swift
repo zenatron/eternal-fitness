@@ -16,9 +16,12 @@ struct TodayView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 16) {
-                    heatCard
-                    if model.workout.active == nil { suggestionCard.cardScroll() }
+                VStack(spacing: Space.l) {
+                    // What to train comes first; the rest explains it.
+                    if model.workout.active == nil {
+                        if let due { dueCard(due.session, due.template) } else { suggestionCard }
+                    }
+                    heatCard.cardScroll()
                     if let dashboard {
                         streakCard(dashboard).cardScroll()
                         levelCard(dashboard).cardScroll()
@@ -28,11 +31,11 @@ struct TodayView: View {
                     } else if let error {
                         LoadFailed(error: error, retry: load)
                     } else {
-                        ProgressView().padding(40)
+                        ProgressView().padding(Space.xxl)
                     }
                 }
                 .padding(.horizontal)
-                .padding(.bottom, 24)
+                .padding(.bottom, Space.xl)
                 .frame(maxWidth: 720)
                 .frame(maxWidth: .infinity)
             }
@@ -41,7 +44,11 @@ struct TodayView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showProfile = true } label: {
-                        Image(systemName: "person.crop.circle")
+                        if let picture = model.profile?.avatarUrl ?? model.profile?.image {
+                            Avatar(url: picture, name: model.profile?.name ?? "", size: 30)
+                        } else {
+                            Image(systemName: "person.crop.circle")
+                        }
                     }
                     .accessibilityLabel("Profile and settings")
                 }
@@ -57,6 +64,7 @@ struct TodayView: View {
             .sheet(isPresented: $showProfile) { ProfileView() }
             .navigationDestination(for: SessionSummary.self) { SessionDetailView(sessionId: $0.id) }
             .navigationDestination(for: String.self) { SessionDetailView(sessionId: $0) }
+            .navigationDestination(for: WorkoutTemplate.self) { TemplateDetailView(templateId: $0.id, openWorkout: openWorkout) }
             .alert("Couldn't start", isPresented: Binding(get: { startError != nil }, set: { if !$0 { startError = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(startError ?? "") }
@@ -79,8 +87,8 @@ struct TodayView: View {
 
     private var heatCard: some View {
         Card {
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Space.l) {
+                VStack(alignment: .leading, spacing: Space.xs) {
                     Text(heatHeadline)
                         .font(.title3.weight(.semibold))
                     Text(heatDetail)
@@ -165,10 +173,10 @@ struct TodayView: View {
     private var suggestionCard: some View {
         if let best = model.suggestions.first {
             Card {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: Space.m) {
                     SectionLabel("Best fit today")
                     HStack(alignment: .firstTextBaseline) {
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: Space.xs) {
                             Text(best.template.name).font(.title3.weight(.semibold))
                             Text("\(Format.count(best.template.exerciseCount, "exercise")) · \(Format.count(best.template.setCount, "set")) · about \(Int(best.template.estimatedDuration)) min")
                                 .font(.subheadline).foregroundStyle(.secondary)
@@ -192,39 +200,15 @@ struct TodayView: View {
                         Text(starting == best.template.id ? "Starting…" : "Start \(best.template.name)")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.glassProminent)
-                    .foregroundStyle(model.accent.onAccent)
-                    .controlSize(.large)
+                    .primaryAction()
                     .disabled(starting != nil)
-                    // The runners-up and an empty start, one tap away but out of the way:
-                    // a row of percentages to compare read like a spreadsheet.
-                    Menu {
-                        ForEach(model.suggestions.dropFirst().prefix(4), id: \.template.id) { s in
-                            Button {
-                                Task { await start(s.template) }
-                            } label: {
-                                Text(s.template.name)
-                                Text("\(Int((s.score * 100).rounded()))% ready")
-                            }
-                        }
-                        if model.suggestions.count > 1 { Divider() }
-                        Button { Task { await startEmpty() } } label: {
-                            Label("Empty workout", systemImage: "plus")
-                        }
-                    } label: {
-                        Text("Something else").font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .contentShape(.rect)
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(starting != nil)
-                    .accessibilityHint("Start another workout or an empty one")
+                    somethingElse(all: false)
                 }
             }
         } else {
             // No workouts saved yet: don't make building one the price of training today.
             Card {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: Space.m) {
                     SectionLabel("Nothing planned")
                     Text("Just start lifting").font(.title3.weight(.semibold))
                     Text("Add exercises as you go. Keep it as a workout afterwards if it was a good one.")
@@ -235,13 +219,38 @@ struct TodayView: View {
                         Text(starting == WorkoutController.adhocTemplateId ? "Starting…" : "Start empty workout")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.glassProminent)
-                    .foregroundStyle(model.accent.onAccent)
-                    .controlSize(.large)
+                    .primaryAction()
                     .disabled(starting != nil)
                 }
             }
         }
+    }
+
+    /// `all` lists the best fit too, when something else is leading.
+    private func somethingElse(all: Bool) -> some View {
+        // The runners-up and an empty start, one tap away but out of the way:
+        // a row of percentages to compare read like a spreadsheet.
+        Menu {
+            ForEach(model.suggestions.dropFirst(all ? 0 : 1).prefix(4), id: \.template.id) { s in
+                Button {
+                    Task { await start(s.template) }
+                } label: {
+                    Text(s.template.name)
+                    Text("\(Int((s.score * 100).rounded()))% ready")
+                }
+            }
+            if model.suggestions.count > (all ? 0 : 1) { Divider() }
+            Button { Task { await startEmpty() } } label: {
+                Label("Empty workout", systemImage: "plus")
+            }
+        } label: {
+            Text("Something else").font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.borderless)
+        .disabled(starting != nil)
+        .accessibilityHint("Start another workout or an empty one")
     }
 
     private func startEmpty() async {
@@ -270,10 +279,14 @@ struct TodayView: View {
 
     private func streakCard(_ d: Dashboard) -> some View {
         Card {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: Space.l) {
                 HStack(alignment: .firstTextBaseline) {
                     StreakFigure(streak: d.streak, heat: d.forgeHeat ?? (d.streak > 0 ? 0.5 : 0), coolsAt: d.forgeCoolsAt)
-                    Figure(value: "\(d.progress.workoutsCompleted)", label: "this month")
+                    if let month = d.progress.workoutsThisMonth {
+                        Figure(value: "\(month)", label: "this month")
+                    } else {
+                        Figure(value: "\(d.progress.workoutsCompleted)", label: "workouts")
+                    }
                     Figure(value: "\(d.progress.personalRecords)", label: "records")
                 }
                 ActivityStrip(days: d.activityData, accent: model.accent.color)
@@ -287,7 +300,7 @@ struct TodayView: View {
             RanksView(points: d.totalPoints)
         } label: {
             Card {
-                HStack(spacing: 14) {
+                HStack(spacing: Space.l) {
                     MetalBadge(level: d.level, size: 52)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Level \(d.level)").font(.figure(.title2)).foregroundStyle(.primary)
@@ -295,13 +308,13 @@ struct TodayView: View {
                             .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     }
                     Spacer(minLength: 8)
-                    VStack(alignment: .trailing, spacing: 6) {
+                    VStack(alignment: .trailing, spacing: Space.s) {
                         EmberBar(value: Levels.progress(points: d.totalPoints), color: tier.accent)
                         Text("\(Levels.xp(forLevel: d.level + 1) - d.totalPoints) XP to level \(d.level + 1)")
                             .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     }
                     .frame(maxWidth: 150)
-                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    RowChevron()
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityHint("Shows every rank")
@@ -310,20 +323,75 @@ struct TodayView: View {
         .buttonStyle(.plain)
     }
 
-    private func scheduledCard(_ sessions: [SessionSummary]) -> some View {
+    /// Today's scheduled workout, if there's one still to do.
+    private var due: (session: PlannedWorkout, template: WorkoutTemplate)? {
+        for s in dashboard?.upcomingWorkouts ?? [] {
+            if let at = s.scheduledAt, Calendar.current.isDateInToday(at), let t = template(of: s) { return (s, t) }
+        }
+        return nil
+    }
+
+    private func template(of session: PlannedWorkout) -> WorkoutTemplate? {
+        guard let id = session.workoutTemplateId ?? session.workoutTemplate?.id else { return nil }
+        return model.templates.first { $0.id == id }
+    }
+
+    private func dueCard(_ session: PlannedWorkout, _ template: WorkoutTemplate) -> some View {
         Card {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Space.m) {
+                SectionLabel(session.scheduledAt.map { "Planned for \($0.formatted(date: .omitted, time: .shortened)) today" } ?? "Planned for today")
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    Text(template.name).font(.title3.weight(.semibold))
+                    Text("\(Format.count(template.exerciseCount, "exercise")) · \(Format.count(template.setCount, "set")) · about \(Int(template.estimatedDuration)) min")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    if let notes = session.notes, !notes.isEmpty {
+                        Text(notes).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                Button(starting == template.id ? "Starting…" : "Start \(template.name)") { Task { await start(template) } }
+                    .primaryAction()
+                    .disabled(starting != nil)
+                somethingElse(all: true)
+            }
+        }
+    }
+
+    private func scheduledCard(_ sessions: [PlannedWorkout]) -> some View {
+        Card(padding: 0) {
+            VStack(alignment: .leading, spacing: 0) {
                 SectionLabel("Scheduled")
-                ForEach(sessions) { s in
-                    HStack {
-                        Text(s.title).font(.body.weight(.medium))
-                        Spacer()
-                        Text(s.scheduledAt.map { $0.formatted(.dateTime.weekday().month().day().hour().minute()) } ?? "")
-                            .font(.subheadline).foregroundStyle(.secondary)
+                    .padding([.horizontal, .top], Space.l)
+                    .padding(.bottom, Space.s)
+                ForEach(Array(sessions.enumerated()), id: \.element.id) { index, s in
+                    if index > 0 { Divider().padding(.leading, Space.l) }
+                    // Its workout, to look over or start early.
+                    if let t = template(of: s) {
+                        NavigationLink(value: t) { scheduledRow(s, opens: true) }.buttonStyle(.plain)
+                    } else {
+                        scheduledRow(s, opens: false)
                     }
                 }
             }
+            .padding(.bottom, Space.xs)
         }
+    }
+
+    private func scheduledRow(_ s: PlannedWorkout, opens: Bool) -> some View {
+        HStack(spacing: Space.m) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(s.title).font(.body.weight(.medium)).foregroundStyle(.primary)
+                if let at = s.scheduledAt {
+                    Text(at.formatted(.dateTime.weekday(.wide).month().day().hour().minute()))
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            if opens { RowChevron() }
+        }
+        .padding(.horizontal, Space.l)
+        .padding(.vertical, Space.m)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
     }
 
     /// Workouts other apps logged, read from Health. Read-only and kept apart
@@ -331,15 +399,15 @@ struct TodayView: View {
     private var healthCard: some View {
         Card(padding: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 6) {
+                HStack(spacing: Space.s) {
                     SectionLabel("Also in Apple Health")
                     Image(systemName: "heart.fill").font(.caption).foregroundStyle(.pink).accessibilityHidden(true)
                 }
-                .padding([.horizontal, .top], 16)
-                .padding(.bottom, 6)
+                .padding([.horizontal, .top], Space.l)
+                .padding(.bottom, Space.s)
                 ForEach(Array(health.externalWorkouts.prefix(5).enumerated()), id: \.element.id) { index, w in
                     if index > 0 { Divider().padding(.leading, 52) }
-                    HStack(spacing: 12) {
+                    HStack(spacing: Space.m) {
                         Image(systemName: w.activity.symbol)
                             .font(.body)
                             .foregroundStyle(.secondary)
@@ -347,7 +415,7 @@ struct TodayView: View {
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(w.title).font(.body).foregroundStyle(.secondary)
-                            Text("\(Format.relative(w.end)) · \(w.source)").font(.footnote).foregroundStyle(.tertiary)
+                            Text("\(Format.relative(w.end)) · \(w.source)").font(.footnote).foregroundStyle(.secondary)
                         }
                         Spacer()
                         Text([Format.duration(seconds: w.duration),
@@ -355,12 +423,12 @@ struct TodayView: View {
                             .compactMap { $0 }.joined(separator: " · "))
                             .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, Space.l)
+                    .padding(.vertical, Space.m)
                     .accessibilityElement(children: .combine)
                 }
             }
-            .padding(.bottom, 4)
+            .padding(.bottom, Space.xs)
         }
     }
 
@@ -368,15 +436,15 @@ struct TodayView: View {
         Card(padding: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 SectionLabel("Recent workouts")
-                    .padding([.horizontal, .top], 16)
-                    .padding(.bottom, 6)
+                    .padding([.horizontal, .top], Space.l)
+                    .padding(.bottom, Space.s)
                 if d.recentActivity.isEmpty {
                     Text("Nothing logged yet. Your first finished workout lands here.")
                         .font(.subheadline).foregroundStyle(.secondary)
-                        .padding(16)
+                        .padding(Space.l)
                 }
                 ForEach(Array(d.recentActivity.enumerated()), id: \.element.id) { index, item in
-                    if index > 0 { Divider().padding(.leading, 16) }
+                    if index > 0 { Divider().padding(.leading, Space.l) }
                     NavigationLink(value: item.id) {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
@@ -403,16 +471,16 @@ struct TodayView: View {
                                     }
                                 }
                             }
-                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                            RowChevron()
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
+                        .padding(.horizontal, Space.l)
+                        .padding(.vertical, Space.m)
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.bottom, 4)
+            .padding(.bottom, Space.xs)
         }
     }
 }
@@ -479,7 +547,7 @@ private struct StreakFigure: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
                 Text("\(streak)")
                     .font(.figure(.title)).monospacedDigit()
                     .contentTransition(.numericText(value: Double(streak)))

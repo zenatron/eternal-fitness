@@ -1,5 +1,6 @@
 import { BODY_REGIONS, regionsForMuscle, type BodyRegion } from '@/lib/muscleRegions';
 import { resolveExercise } from '@/lib/exerciseLookup';
+import type { ExerciseLookup } from '@/lib/userExerciseLookup';
 
 /**
  * Training load per body region.
@@ -88,14 +89,17 @@ export interface LoadedExercise {
  * intentional — this measures stimulus received per muscle, not an accounting
  * of sets, and each region is later compared against its own capacity.
  */
-export function computeRegionLoad(exercises: readonly LoadedExercise[]): RegionLoad {
+export function computeRegionLoad(
+  exercises: readonly LoadedExercise[],
+  lookup: ExerciseLookup = resolveExercise,
+): RegionLoad {
   const load = emptyRegionLoad();
 
   for (const exercise of exercises) {
     const stimulus = (exercise.sets ?? []).reduce((sum, set) => sum + setStimulus(set), 0);
     if (stimulus <= 0) continue;
 
-    const muscles = exercise.muscles ?? resolveExercise(exercise.exerciseKey)?.muscles ?? [];
+    const muscles = exercise.muscles ?? lookup(exercise.exerciseKey)?.muscles ?? [];
     if (muscles.length === 0) continue;
 
     muscles.forEach((muscle, index) => {

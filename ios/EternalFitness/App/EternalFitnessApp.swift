@@ -69,19 +69,19 @@ struct MainTabs: View {
     var body: some View {
         TabView(selection: $tab) {
             Tab("Today", systemImage: "flame", value: AppTab.today) {
-                TodayView(openWorkout: { showWorkout = true })
+                TodayView(openWorkout: { showWorkout = true }).showsNotices()
             }
             Tab("Workouts", systemImage: "dumbbell", value: AppTab.workouts) {
-                WorkoutsView(openWorkout: { showWorkout = true })
+                WorkoutsView(openWorkout: { showWorkout = true }).showsNotices()
             }
             Tab("History", systemImage: "calendar", value: AppTab.history) {
-                HistoryView()
+                HistoryView().showsNotices()
             }
             Tab("Progress", systemImage: "chart.line.uptrend.xyaxis", value: AppTab.progress) {
-                ProgressScreen()
+                ProgressScreen().showsNotices()
             }
             Tab("Crew", systemImage: "person.3", value: AppTab.crew) {
-                CrewView()
+                CrewView().showsNotices()
             }
         }
         .tabBarMinimizeBehavior(.onScrollDown)

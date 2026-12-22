@@ -3,7 +3,7 @@ import { getUserId } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { workoutTemplates } from '@/lib/db/schema';
 import { z } from 'zod';
-import { exercises as staticExercisesData } from '@/lib/exercises';
+import { exerciseLookupFor } from '@/lib/userExerciseLookup';
 import {
   createWorkoutTemplate,
   validateWorkoutTemplate,
@@ -51,19 +51,6 @@ const createTemplateSchema = z.object({
   exercises: z.array(createExerciseSchema).min(1, { message: 'Template must have at least one exercise' }),
 });
 
-function getExerciseData(exerciseKey: string) {
-  const staticData = staticExercisesData[exerciseKey as keyof typeof staticExercisesData];
-  if (staticData) {
-    return {
-      name: staticData.name,
-      muscles: staticData.muscles,
-      equipment: staticData.equipment,
-      perSide: staticData.perSide,
-    };
-  }
-  return { name: exerciseKey, muscles: [], equipment: [] };
-}
-
 export async function POST(request: Request) {
   try {
     const userId = await getUserId();
@@ -77,8 +64,9 @@ export async function POST(request: Request) {
 
     const validatedData = validationResult.data;
 
+    const lookup = await exerciseLookupFor(userId);
     const exercisesWithData = validatedData.exercises.map((ex) => {
-      const exerciseData = getExerciseData(ex.exerciseKey);
+      const exerciseData = lookup(ex.exerciseKey) ?? { name: ex.exerciseKey, muscles: [], equipment: [], perSide: undefined };
       return {
         exerciseKey: ex.exerciseKey,
         name: exerciseData.name,

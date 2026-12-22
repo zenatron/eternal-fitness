@@ -10,7 +10,7 @@ struct InviteView: View {
     private var link: URL? { Session.inviteURL(for: server) }
 
     var body: some View {
-        List {
+        CardList {
             Section {
                 if let link, let code = Self.qrCode(for: link.absoluteString) {
                     Image(uiImage: code)
@@ -18,8 +18,8 @@ struct InviteView: View {
                         .resizable()
                         .scaledToFit()
                         .frame(maxWidth: 240)
-                        .padding(16)
-                        .background(.white, in: .rect(cornerRadius: 16, style: .continuous))
+                        .padding(Space.l)
+                        .background(.white, in: .rect(cornerRadius: Radius.control, style: .continuous))
                         .frame(maxWidth: .infinity)
                         .listRowBackground(Color.clear)
                         .accessibilityLabel("Invite code for \(server.host() ?? "this server")")
@@ -40,8 +40,6 @@ struct InviteView: View {
                 }
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(Theme.background)
         .navigationTitle("Invite")
         .navigationBarTitleDisplayMode(.inline)
     }

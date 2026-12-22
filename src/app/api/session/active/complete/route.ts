@@ -2,8 +2,9 @@ import {NextRequest} from 'next/server';
 import { ADHOC_TEMPLATE_ID } from '@/lib/adhoc';
 import { getUserId } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { workoutSessions, workoutTemplates } from '@/lib/db/schema';
+import { users, workoutSessions, workoutTemplates } from '@/lib/db/schema';
 import { getActiveWorkout } from '@/lib/workout/activeWorkout';
+import { convertWorkoutJson } from '@/lib/workout/convertUnits';
 import { and, eq } from 'drizzle-orm';
 import { boundedAny, MAX_ACTIVE_SESSION_JSON_BYTES } from '@/lib/validation/activeSession';
 import { getUserTimeZone } from '@/lib/userTimeZone';
@@ -17,6 +18,7 @@ import {
   WorkoutSessionData,
 } from '@/types/workout';
 import { calculateSessionMetrics, convertExerciseProgressToPerformance } from '@/utils/workoutJsonUtils';
+import { takePlannedSession } from '@/lib/workout/plannedSession';
 import { recomputePerformanceVolume } from '@/lib/volume';
 import { grantCompletionRewards } from '@/lib/workout/rewards';
 import {
@@ -52,7 +54,7 @@ const snapshotSchema = z
     sessionNotes: z.string().max(10000).optional(),
     accumulatedSeconds: z.number().min(0).max(86400 * 7).optional(),
   })
-  .refine((v) => JSON.stringify(v).length <= MAX_ACTIVE_SESSION_JSON_BYTES * 2, 'Snapshot is too large')
+  .refine((v) => (JSON.stringify(v) ?? '').length <= MAX_ACTIVE_SESSION_JSON_BYTES * 2, 'Snapshot is too large')
   .refine((v) => v.originalTemplate && typeof v.originalTemplate === 'object', 'originalTemplate must be an object');
 
 const completeSessionSchema = z.object({
@@ -60,6 +62,11 @@ const completeSessionSchema = z.object({
   notes: z.string().max(10000).optional(),
   completedAt: z.string().datetime({ offset: true }).optional(),
   snapshot: snapshotSchema.optional(),
+  /**
+   * The unit the snapshot's weights are in. A workout finished offline may
+   * arrive after the account switched units on another device.
+   */
+  useMetric: z.boolean().optional(),
 });
 
 /** Machine-readable reason a completion found nothing to save. */
@@ -76,7 +83,8 @@ export async function POST(request: NextRequest) {
       return errorResponse('Invalid completion data', 400, validationResult.error.errors);
     }
 
-    const { duration, notes, completedAt, snapshot } = validationResult.data;
+    const { duration, notes, completedAt, useMetric } = validationResult.data;
+    let { snapshot } = validationResult.data;
     // A future timestamp would anchor the streak on a day that hasn't
     // happened. Small client clock skew is tolerated, as in /api/session/log.
     if (completedAt && new Date(completedAt).getTime() > Date.now() + 5 * 60 * 1000) {
@@ -105,6 +113,15 @@ export async function POST(request: NextRequest) {
         const claim = await claimIdempotencyKey(tx, userId, idempotencyKey, ENDPOINT);
         if (claim.status === 'replay') return { kind: 'replay' as const, response: claim.response };
         if (claim.status === 'in-flight') return { kind: 'conflict' as const };
+      }
+
+      const [user] = await tx
+        .select({ useMetric: users.useMetric })
+        .from(users)
+        .where(eq(users.id, userId))
+        .for('no key update'); // no unit change until this workout is in
+      if (snapshot && user && useMetric !== undefined && useMetric !== user.useMetric) {
+        snapshot = convertWorkoutJson(snapshot, user.useMetric);
       }
 
       const active = await getActiveWorkout(tx, userId);
@@ -199,6 +216,13 @@ export async function POST(request: NextRequest) {
         workoutTemplateId = owned?.id ?? null;
       }
 
+      // Planned for today and now done: the plan becomes this session instead of
+      // staying on the schedule beside it.
+      const timeZone = await getUserTimeZone(userId, tx);
+      const planned = workoutTemplateId
+        ? await takePlannedSession(tx, { userId, templateId: workoutTemplateId, completedAt: completionTime, timeZone })
+        : null;
+
       const [createdSession] = await tx
         .insert(workoutSessions)
         .values({
@@ -206,7 +230,8 @@ export async function POST(request: NextRequest) {
           workoutTemplateId,
           completedAt: completionTime,
           duration: sessionDuration,
-          notes: notes || activeSessionData.sessionNotes,
+          scheduledAt: planned?.scheduledAt ?? null,
+          notes: notes || activeSessionData.sessionNotes || planned?.notes || null,
           performanceData: sessionData,
           totalVolume: metrics.totalVolume,
           // Completed, not attempted — matches what the summary screen reports
@@ -220,7 +245,6 @@ export async function POST(request: NextRequest) {
       // Recomputed from history rather than incremented from `lastWorkoutAt`:
       // sessions can also be inserted into the past via /api/session/log, and an
       // incremental count cannot see a gap that was filled in behind it.
-      const timeZone = await getUserTimeZone(userId, tx);
       const streak = await computeStreakFromHistory(
         tx,
         userId,

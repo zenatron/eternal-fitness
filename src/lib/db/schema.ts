@@ -8,6 +8,7 @@ import {
   boolean,
   jsonb,
   index,
+  primaryKey,
   unique,
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
@@ -17,6 +18,7 @@ import type { HealthMetrics } from '@/lib/workout/healthMetrics';
 import type { UserPersonalRecords } from '@/types/personalRecords';
 import type { UserAchievements } from '@/types/achievements';
 import type { DashboardConfig } from '@/types/dashboard-config';
+import type { TrainingSetup } from '@/lib/validation/trainingSetup';
 
 export const users = pgTable(
   'users',
@@ -77,6 +79,8 @@ export const users = pgTable(
      * exactly the behaviour they had before.
      */
     timeZone: text('time_zone'),
+    /** Gyms and favourite exercises, so a new phone has them. Never where a gym is. */
+    trainingSetup: jsonb('training_setup').$type<TrainingSetup>(),
   },
 );
 
@@ -249,8 +253,10 @@ export const idempotencyKeys = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
-    // Scoped per user so one person's key cannot collide with another's.
-    unique('idempotency_keys_user_key').on(table.userId, table.key),
+    // Per user, so one person's key cannot collide with another's, and per
+    // endpoint, as the lookups are: a key first used elsewhere would otherwise
+    // read as "already in flight" and the workout behind it be dropped.
+    unique('idempotency_keys_user_endpoint_key').on(table.userId, table.endpoint, table.key),
     index('idempotency_keys_created_at_idx').on(table.createdAt),
   ],
 );
@@ -377,6 +383,25 @@ export const apnsRegistrations = pgTable('apns_registrations', {
 }, (table) => [index('apns_registrations_user_id_idx').on(table.userId)]);
 
 // Relations
+/**
+ * A cheer from one person for another's finished workout. One each: changing
+ * it replaces it.
+ */
+export const workoutReactions = pgTable(
+  'workout_reactions',
+  {
+    sessionId: uuid('session_id').notNull().references(() => workoutSessions.id, { onDelete: 'cascade' }),
+    userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    /** One of REACTIONS in lib/reactions.ts. */
+    kind: text('kind').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.sessionId, table.userId] }),
+    index('workout_reactions_user_id_idx').on(table.userId),
+  ],
+);
+
 export const usersRelations = relations(users, ({ many, one }) => ({
   workoutTemplates: many(workoutTemplates),
   workoutSessions: many(workoutSessions),

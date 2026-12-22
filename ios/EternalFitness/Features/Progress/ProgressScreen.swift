@@ -12,7 +12,7 @@ struct ProgressScreen: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 16) {
+                VStack(spacing: Space.l) {
                     Picker("View", selection: $section) {
                         ForEach(Section.allCases) { Text($0.rawValue).tag($0) }
                     }
@@ -26,7 +26,7 @@ struct ProgressScreen: View {
                     }
                 }
                 .padding(.horizontal)
-                .padding(.bottom, 24)
+                .padding(.bottom, Space.xl)
                 .frame(maxWidth: 720)
                 .frame(maxWidth: .infinity)
             }
@@ -77,7 +77,7 @@ private struct OverviewSection: View {
     @State private var error: Error?
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: Space.l) {
             if let report {
                 Headline(report: report, period: period, metric: model.useMetric)
                 if report.frequency.contains(where: { $0.workouts > 0 }) {
@@ -89,7 +89,7 @@ private struct OverviewSection: View {
             } else if let error {
                 LoadFailed(error: error, retry: load)
             } else {
-                ProgressView().padding(40)
+                ProgressView().padding(Space.xxl)
             }
         }
         .task(id: period) { await load() }
@@ -137,8 +137,8 @@ private struct Headline: View {
     var body: some View {
         let s = report.summary
         Card {
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Space.l) {
+                VStack(alignment: .leading, spacing: Space.xs) {
                     Text("\(Format.count(Int(s.workouts.value), "workout")) \(period.span)")
                         .font(.title2.weight(.bold))
                     if let line = comparison(s.workouts) {
@@ -146,7 +146,7 @@ private struct Headline: View {
                     }
                 }
                 ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 20) { cells }
+                    HStack(alignment: .top, spacing: Space.xl) { cells }
                     Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 12) {
                         GridRow { cell(Format.number(s.hours.value), "hours", s.hours); cell(Format.volumeFigure(s.volume.value), Format.unit(metric), s.volume) }
                         GridRow { cell("\(Int(s.sets.value))", "sets", s.sets); if s.distance.value > 0 { distance(s.distance) } }
@@ -182,7 +182,7 @@ private struct Headline: View {
     }
 
     private func cell(_ value: String, _ label: String, _ m: ProgressReport.Metric) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(value).font(.figure(.title2)).monospacedDigit().lineLimit(1)
             Text(label).font(.caption).foregroundStyle(.secondary)
             if period != .all, !m.isNew, m.change != 0 {
@@ -216,10 +216,10 @@ private struct ForgeLog: View {
 
     var body: some View {
         Card {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: Space.m) {
                 SectionLabel(report.period.groupBy == "day" ? "Each day" : report.period.groupBy == "week" ? "Each week" : "Each month")
                 if report.period.groupBy == "day" { calendar } else { ingots }
-                HStack(spacing: 8) {
+                HStack(spacing: Space.s) {
                     if let best = report.frequency.max(by: { $0.volume < $1.volume }), best.volume > 0 {
                         Text("Heaviest \(label(best)): \(Format.volume(best.volume, metric: metric))")
                             .font(.caption).foregroundStyle(.secondary)
@@ -234,37 +234,9 @@ private struct ForgeLog: View {
     private func heat(_ b: ProgressReport.Bucket) -> Double { b.volume > 0 ? 0.3 + 0.7 * b.volume / peak : 0 }
 
     private var calendar: some View {
-        let cal = Calendar.current
-        let days = report.frequency.compactMap { b in Format.day(b.date).map { (b, $0) } }
-        let lead = days.first.map { (cal.component(.weekday, from: $0.1) - cal.firstWeekday + 7) % 7 } ?? 0
-        let symbols = cal.veryShortStandaloneWeekdaySymbols
-        let ordered = Array(symbols[(cal.firstWeekday - 1)...] + symbols[..<(cal.firstWeekday - 1)])
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 5), count: 7)
-        return LazyVGrid(columns: columns, spacing: 5) {
-            ForEach(Array(ordered.enumerated()), id: \.offset) { _, d in
-                Text(d).font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
-            }
-            ForEach(0..<lead, id: \.self) { _ in Color.clear.frame(height: 34) }
-            ForEach(days, id: \.0.id) { bucket, date in
-                let trained = bucket.workouts > 0
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(trained ? AnyShapeStyle(Heat.color(heat(bucket))) : AnyShapeStyle(Color(.tertiarySystemFill)))
-                    .frame(height: 34)
-                    .overlay {
-                        Text("\(cal.component(.day, from: date))")
-                            .font(.caption2.weight(trained ? .bold : .regular)).monospacedDigit()
-                            .foregroundStyle(trained ? (heat(bucket) > 0.75 ? Color.black.opacity(0.75) : .white) : Color.secondary)
-                    }
-                    .overlay {
-                        if cal.isDateInToday(date) {
-                            RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color(.label).opacity(0.5), lineWidth: 1.5)
-                        }
-                    }
-                    .accessibilityElement()
-                    .accessibilityLabel(date.formatted(.dateTime.weekday(.wide).month().day()))
-                    .accessibilityValue(trained ? "\(Format.count(bucket.workouts, "workout")), \(Format.volume(bucket.volume, metric: metric))" : "Rest")
-            }
-        }
+        HeatCalendar(days: report.frequency.compactMap { b in
+            Format.day(b.date).map { HeatDay(date: $0, count: b.workouts, volume: b.volume) }
+        }, metric: metric)
     }
 
     private var ingots: some View {
@@ -281,11 +253,11 @@ private struct ForgeLog: View {
 
     private var legend: some View {
         HStack(spacing: 3) {
-            Text("Light").font(.caption2).foregroundStyle(.tertiary)
+            Text("Light").font(.caption).foregroundStyle(.secondary)
             ForEach([0.3, 0.55, 0.8, 1.0], id: \.self) { h in
                 RoundedRectangle(cornerRadius: 2).fill(Heat.color(h)).frame(width: 10, height: 10)
             }
-            Text("Heavy").font(.caption2).foregroundStyle(.tertiary)
+            Text("Heavy").font(.caption).foregroundStyle(.secondary)
         }
         .accessibilityHidden(true)
     }
@@ -309,11 +281,11 @@ private struct TopLifts: View {
     var body: some View {
         let top = max(1, exercises.first?.volume ?? 1)
         Card {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: Space.m) {
                 SectionLabel("Most volume")
                 ForEach(exercises) { ex in
                     NavigationLink(value: ExerciseRoute(key: ex.name)) {
-                        VStack(alignment: .leading, spacing: 5) {
+                        VStack(alignment: .leading, spacing: Space.xs) {
                             HStack(alignment: .firstTextBaseline) {
                                 Text(ex.name).font(.body.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
                                 Spacer()
@@ -348,7 +320,7 @@ private struct StrengthSection: View {
     @State private var error: Error?
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: Space.l) {
             if let insights {
                 let trends = insights.exercises.sorted { ($0.change ?? -1) > ($1.change ?? -1) }
                 let stalled = trends.filter { $0.stalled == true }
@@ -363,7 +335,7 @@ private struct StrengthSection: View {
                 Card(padding: 0) {
                     VStack(spacing: 0) {
                         ForEach(Array(trends.enumerated()), id: \.element.id) { i, trend in
-                            if i > 0 { Divider().padding(.leading, 16) }
+                            if i > 0 { Divider().padding(.leading, Space.l) }
                             NavigationLink(value: ExerciseRoute(key: trend.key)) {
                                 TrendRow(trend: trend, metric: model.useMetric, accent: model.accent.color)
                             }
@@ -374,7 +346,7 @@ private struct StrengthSection: View {
             } else if let error {
                 LoadFailed(error: error, retry: load)
             } else {
-                ProgressView().padding(40)
+                ProgressView().padding(Space.xxl)
             }
         }
         .task(id: period) { await load() }
@@ -395,10 +367,10 @@ private struct TrendRow: View {
     let accent: Color
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Space.m) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(trend.name).font(.body.weight(.semibold)).foregroundStyle(.primary)
-                HStack(spacing: 8) {
+                HStack(spacing: Space.s) {
                     Text("e1RM \(Format.number(trend.current, maxFraction: 0)) \(Format.unit(metric))").monospacedDigit()
                     if trend.stalled == true, let day = trend.lastBestDay {
                         Label("No best since \(Format.relative(Format.day(day)))", systemImage: "pause")
@@ -424,8 +396,8 @@ private struct TrendRow: View {
             .accessibilityHidden(true)
             ChangeLabel(change: trend.change).frame(width: 64, alignment: .trailing)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.horizontal, Space.l)
+        .padding(.vertical, Space.m)
         .contentShape(.rect)
     }
 }
@@ -487,16 +459,16 @@ private struct LiftNews: View {
 
     @ViewBuilder
     private func item(icon: String, tint: some ShapeStyle, title: String, detail: String, route: String?) -> some View {
-        let row = HStack(alignment: .firstTextBaseline, spacing: 12) {
+        let row = HStack(alignment: .firstTextBaseline, spacing: Space.m) {
             Image(systemName: icon).font(.title3).foregroundStyle(tint).frame(width: 24)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Space.xs) {
                 Text(title).font(.headline).foregroundStyle(.primary)
                 Text(detail).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
-            if route != nil { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary) }
+            if route != nil { RowChevron() }
         }
-        .padding(16)
+        .padding(Space.l)
         .contentShape(.rect)
         if let route {
             NavigationLink(value: ExerciseRoute(key: route)) { row }.buttonStyle(.plain)
@@ -514,10 +486,10 @@ private struct MusclesSection: View {
     @State private var error: Error?
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: Space.l) {
             if let insights {
                 Card {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: Space.s) {
                         Text("Hard sets, last 7 days").font(.headline)
                         Text("Counts a workout the moment it's logged. The shaded band is the commonly cited 10–20 sets a week for growth.")
                             .font(.footnote).foregroundStyle(.secondary)
@@ -528,7 +500,7 @@ private struct MusclesSection: View {
                 Card(padding: 0) {
                     VStack(spacing: 0) {
                         ForEach(Array(insights.regions.enumerated()), id: \.element.id) { i, r in
-                            if i > 0 { Divider().padding(.leading, 16) }
+                            if i > 0 { Divider().padding(.leading, Space.l) }
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(r.label).font(.body.weight(.semibold))
@@ -537,7 +509,7 @@ private struct MusclesSection: View {
                                 Spacer()
                                 ChangeLabel(change: r.change)
                             }
-                            .padding(.horizontal, 16).padding(.vertical, 12)
+                            .padding(.horizontal, Space.l).padding(.vertical, Space.m)
                             .accessibilityElement(children: .combine)
                         }
                     }
@@ -545,7 +517,7 @@ private struct MusclesSection: View {
             } else if let error {
                 LoadFailed(error: error, retry: load)
             } else {
-                ProgressView().padding(40)
+                ProgressView().padding(Space.xxl)
             }
         }
         .task { await load() }
@@ -576,7 +548,7 @@ private struct RecordsSection: View {
     private static let fresh: TimeInterval = 14 * 86400
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: Space.l) {
             if let list {
                 let lifts = group(list.records)
                 if lifts.isEmpty {
@@ -591,19 +563,19 @@ private struct RecordsSection: View {
             } else if let error {
                 LoadFailed(error: error, retry: load)
             } else {
-                ProgressView().padding(40)
+                ProgressView().padding(Space.xxl)
             }
         }
         .task { await load() }
     }
 
     private func block(_ title: String, _ lifts: [Lift]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SectionLabel(title).padding(.horizontal, 4)
+        VStack(alignment: .leading, spacing: Space.s) {
+            Text(title).listHeader().accessibilityAddTraits(.isHeader).padding(.horizontal, Space.l)
             Card(padding: 0) {
                 VStack(spacing: 0) {
                     ForEach(Array(lifts.enumerated()), id: \.element.id) { i, lift in
-                        if i > 0 { Divider().padding(.leading, 38) }
+                        if i > 0 { Divider().padding(.leading, Space.xxl) }
                         NavigationLink(value: ExerciseRoute(key: lift.name)) {
                             RecordRow(lift: lift, metric: model.useMetric)
                         }
@@ -635,11 +607,11 @@ private struct RecordRow: View {
 
     var body: some View {
         let latest = lift.latest
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: Space.m) {
             Circle()
                 .fill(Heat.color(heat(latest?.achievedAt)))
                 .frame(width: 10, height: 10)
-                .padding(.top, 7)
+                .padding(.top, Space.s)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(lift.name).font(.body.weight(.semibold)).foregroundStyle(.primary)
@@ -659,8 +631,8 @@ private struct RecordRow: View {
                 }
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.horizontal, Space.l)
+        .padding(.vertical, Space.m)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
     }
@@ -710,7 +682,7 @@ private struct SetsPerWeekBars: View {
         let scale = max(22, (regions.map(\.setsThisWeek).max() ?? 0) * 1.1)
         VStack(spacing: 0) {
             ForEach(regions) { r in
-                HStack(spacing: 10) {
+                HStack(spacing: Space.m) {
                     Text(r.label)
                         .font(.subheadline)
                         .lineLimit(1).minimumScaleFactor(0.8)
@@ -736,7 +708,7 @@ private struct SetsPerWeekBars: View {
                 .accessibilityLabel("\(r.label), \(Format.number(r.setsThisWeek)) hard sets in the last seven days")
             }
             // The band's edges, under the last row.
-            HStack(spacing: 10) {
+            HStack(spacing: Space.m) {
                 Color.clear.frame(width: 92, height: 1)
                 GeometryReader { geo in
                     let w = geo.size.width

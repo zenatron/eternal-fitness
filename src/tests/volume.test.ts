@@ -1,3 +1,4 @@
+import { resolveExercise } from '@/lib/exerciseLookup';
 import { describe, test, expect } from 'bun:test';
 import {
   performedSetVolume,
@@ -72,7 +73,7 @@ describe('resolvePerSide', () => {
 
   test('without a match, library fallback applies only when requested', () => {
     expect(resolvePerSide({ exerciseKey: 'Dumbbell Bench Press' }, 'x', undefined)).toBeUndefined();
-    expect(resolvePerSide({ exerciseKey: 'Dumbbell Bench Press' }, 'x', undefined, { fallbackToLibrary: true })).toBe(true);
+    expect(resolvePerSide({ exerciseKey: 'Dumbbell Bench Press' }, 'x', undefined, { library: resolveExercise })).toBe(true);
     // The library default must not leak into legacy-row re-derivations.
     expect(resolvePerSide({ exerciseKey: 'Dumbbell Bench Press' }, 'x', snapshotWith('x', 'Bench Press', undefined))).toBeUndefined();
   });

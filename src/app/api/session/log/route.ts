@@ -11,7 +11,7 @@ import {
 } from '@/lib/workout/completion';
 import { z } from 'zod';
 import { performedSetsVolume, recomputePerformanceVolume } from '@/lib/volume';
-import { exercises as staticExercisesData } from '@/lib/exercises';
+import { exerciseLookupFor } from '@/lib/userExerciseLookup';
 import { createWorkoutTemplate, calculateTemplateVolume } from '@/utils/workoutJsonUtils';
 import { grantCompletionRewards } from '@/lib/workout/rewards';
 import {
@@ -79,14 +79,6 @@ const logSessionSchema = z.object({
   (data) => data.templateId || (data.adHocExercises && data.adHocExercises.length > 0),
   { message: 'Either templateId or adHocExercises must be provided' }
 );
-
-function getExerciseData(exerciseKey: string) {
-  const staticData = staticExercisesData[exerciseKey as keyof typeof staticExercisesData];
-  if (staticData) {
-    return { name: staticData.name, muscles: staticData.muscles, equipment: staticData.equipment };
-  }
-  return { name: exerciseKey, muscles: [], equipment: [] };
-}
 
 function buildPerformanceFromTemplate(templateData: any): { [exerciseId: string]: ExercisePerformance } {
   if (!templateData?.exercises) return {};
@@ -157,6 +149,7 @@ export async function POST(request: Request) {
       }
 
       let resolvedTemplateId: string | null = templateId || null;
+      const lookup = await exerciseLookupFor(userId, tx);
 
       if (templateId) {
         const [template] = await tx
@@ -168,7 +161,7 @@ export async function POST(request: Request) {
         templateData = template.workoutData;
       } else if (adHocExercises) {
         const exercisesWithData = adHocExercises.map((ex) => {
-          const data = getExerciseData(ex.exerciseKey);
+          const data = lookup(ex.exerciseKey) ?? { name: ex.exerciseKey, muscles: [], equipment: [] };
           return {
             exerciseKey: ex.exerciseKey,
             name: data.name,
@@ -204,7 +197,7 @@ export async function POST(request: Request) {
       // relative to the live path. The per-side flag resolves from the entry,
       // the template snapshot, or the library (fresh writes only).
       const recomputed = recomputePerformanceVolume(effectivePerformance, templateData, {
-        fallbackToLibrary: true,
+        library: lookup,
       });
       effectivePerformance = recomputed.performance;
 

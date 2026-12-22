@@ -22,16 +22,16 @@ struct GymsView: View {
                     Section {
                         ForEach(model.gyms.gyms) { gym in
                             let current = gym.id == model.gyms.current?.id
-                            HStack(spacing: 4) {
+                            HStack(spacing: Space.xs) {
                                 Button {
                                     model.gyms.select(gym)
                                 } label: {
-                                    HStack(spacing: 12) {
+                                    HStack(spacing: Space.m) {
                                         Image(systemName: current ? "checkmark.circle.fill" : "circle")
                                             .font(.title3)
                                             .foregroundStyle(current ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
                                         VStack(alignment: .leading, spacing: 2) {
-                                            HStack(spacing: 6) {
+                                            HStack(spacing: Space.s) {
                                                 Text(gym.name).font(.body.weight(.semibold)).foregroundStyle(Color(.label))
                                                 if gym.isPinned {
                                                     Image(systemName: "mappin.circle.fill").font(.caption).foregroundStyle(.secondary)
@@ -72,7 +72,7 @@ struct GymsView: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(preset.name).foregroundStyle(Color(.label))
-                                Text(preset.summary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                Text(preset.summary).font(.caption).foregroundStyle(Color(.secondaryLabel)).lineLimit(1)
                             }
                         }
                         .listRowBackground(Theme.card)
@@ -116,7 +116,7 @@ private struct GymEditor: View {
                             get: { gym.equipment.contains(kind) },
                             set: { on in if on { gym.equipment.insert(kind) } else { gym.equipment.remove(kind) } }
                         )) {
-                            let text = VStack(alignment: .leading, spacing: 1) {
+                            let text = VStack(alignment: .leading, spacing: 2) {
                                 Text(kind.label)
                                 Text(kind.detail).font(.caption).foregroundStyle(.secondary)
                             }

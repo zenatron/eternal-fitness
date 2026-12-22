@@ -120,7 +120,7 @@ export async function recordIdempotentResponse(
     .insert(idempotencyKeys)
     .values({ userId, key, endpoint, response })
     .onConflictDoUpdate({
-      target: [idempotencyKeys.userId, idempotencyKeys.key],
+      target: [idempotencyKeys.userId, idempotencyKeys.endpoint, idempotencyKeys.key],
       set: { response },
     });
   // Inside a transaction a failure must propagate: swallowing it would leave

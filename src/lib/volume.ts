@@ -1,5 +1,5 @@
 import type { ExercisePerformance, ExercisePerformanceInput, PerformedSet, WorkoutSet } from '@/types/workout';
-import { resolveExercise } from '@/lib/exerciseLookup';
+import type { ExerciseLookup } from '@/lib/userExerciseLookup';
 
 /**
  * Volume maths, in one place.
@@ -87,7 +87,7 @@ export type TemplateSnapshotShape = { exercises?: TemplateExerciseShape[] } | nu
 /**
  * Resolution order for the per-side flag: the performance entry's own value,
  * then the template snapshot the session was logged under (matched by
- * exerciseId or exerciseKey), then — only when `fallbackToLibrary` is set —
+ * exerciseId or exerciseKey), then — only when a `library` is given —
  * the static library default.
  *
  * The library fallback is a safety net for *fresh* writes from clients that
@@ -100,7 +100,7 @@ export function resolvePerSide(
   ep: Pick<ExercisePerformance, 'exerciseKey' | 'perSide'>,
   exerciseId?: string,
   templateSnapshot?: TemplateSnapshotShape,
-  opts: { fallbackToLibrary?: boolean } = {}
+  opts: { library?: ExerciseLookup } = {}
 ): boolean | undefined {
   if (typeof ep.perSide === 'boolean') return ep.perSide;
   const inTemplate = templateSnapshot?.exercises?.find(
@@ -109,7 +109,7 @@ export function resolvePerSide(
       (!!ep.exerciseKey && t.exerciseKey === ep.exerciseKey)
   );
   if (typeof inTemplate?.perSide === 'boolean') return inTemplate.perSide;
-  if (opts.fallbackToLibrary) return resolveExercise(ep.exerciseKey)?.perSide;
+  if (opts.library) return opts.library(ep.exerciseKey)?.perSide;
   return undefined;
 }
 
@@ -134,7 +134,7 @@ export interface RecomputedSessionTotals {
 export function recomputePerformanceVolume(
   performance: { [exerciseId: string]: ExercisePerformanceInput },
   templateSnapshot?: TemplateSnapshotShape,
-  opts: { fallbackToLibrary?: boolean } = {}
+  opts: { library?: ExerciseLookup } = {}
 ): RecomputedSessionTotals {
   const recomputed: { [exerciseId: string]: ExercisePerformance } = {};
   let totalVolume = 0;

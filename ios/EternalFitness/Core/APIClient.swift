@@ -1,4 +1,6 @@
 import Foundation
+import OSLog
+import UIKit
 
 enum APIError: LocalizedError, Equatable {
     case notConfigured
@@ -30,6 +32,7 @@ enum APIError: LocalizedError, Equatable {
 /// accepts a bare payload, which older servers sent for a few routes.
 @Observable
 final class APIClient {
+    private static let log = Logger(subsystem: "com.eternalfitness.app", category: "api")
     let session: Session
     private let urlSession: URLSession
     /// Called when the server rejects the credential, so the UI can return to sign-in.
@@ -44,9 +47,11 @@ final class APIClient {
         return "api/v1/" + path.dropFirst(4)
     }
 
-    init(session: Session) {
+    /// `protocols` lets tests answer in the server's place.
+    init(session: Session, protocols: [AnyClass]? = nil) {
         self.session = session
         let config = URLSessionConfiguration.default
+        if let protocols { config.protocolClasses = protocols }
         config.httpShouldSetCookies = false
         config.httpCookieAcceptPolicy = .never
         config.timeoutIntervalForRequest = 20
@@ -69,10 +74,17 @@ final class APIClient {
             let value = try decode(T.self, from: data)
             ResponseCache.write(data, key: key)
             return value
-        } catch APIError.offline {
+        } catch let error as APIError where error.isConnectivity {
             if let data = ResponseCache.read(key: key), let value = try? decode(T.self, from: data) { return value }
-            throw APIError.offline
+            throw error
         }
+    }
+
+    /// A GET that only ever answers with what the server says now. For
+    /// anything acted on rather than shown: an old answer about the workout
+    /// in progress once deleted the one on the phone.
+    func getFresh<T: Decodable>(_ path: String, query: [String: String] = [:], as type: T.Type = T.self) async throws -> T {
+        try decode(T.self, from: try await perform(method: "GET", path: path, query: query, body: nil, headers: [:]))
     }
 
     /// The cached copy only, for painting instantly before the network answers.
@@ -86,15 +98,40 @@ final class APIClient {
         return "\(session.serverURL?.host() ?? "")|\(path)?\(q)"
     }
 
-    func send<T: Decodable>(_ method: String, _ path: String, body: (any Encodable)? = nil, headers: [String: String] = [:], as type: T.Type = T.self) async throws -> T {
+    func send<T: Decodable>(_ method: String, _ path: String, body: (any Encodable)? = nil, headers: [String: String] = [:], timeout: TimeInterval? = nil, as type: T.Type = T.self) async throws -> T {
         let encoded = try body.map { try JSONCoding.encoder.encode($0) }
-        let data = try await perform(method: method, path: path, query: [:], body: encoded, headers: headers)
+        let data = try await perform(method: method, path: path, query: [:], body: encoded, headers: headers, timeout: timeout)
         return try decode(T.self, from: data)
     }
 
-    func sendIgnoringResult(_ method: String, _ path: String, body: (any Encodable)? = nil, headers: [String: String] = [:]) async throws {
+    func sendIgnoringResult(_ method: String, _ path: String, query: [String: String] = [:], body: (any Encodable)? = nil, headers: [String: String] = [:]) async throws {
         let encoded = try body.map { try JSONCoding.encoder.encode($0) }
-        _ = try await perform(method: method, path: path, query: [:], body: encoded, headers: headers)
+        _ = try await perform(method: method, path: path, query: query, body: encoded, headers: headers)
+    }
+
+    /// A profile picture: one of the server's own, or an address elsewhere (the
+    /// sign-in provider's), which is asked without this server's credential.
+    func picture(_ address: String) async -> UIImage? {
+        var data: Data?
+        if address.hasPrefix("/"), let parts = URLComponents(string: address) {
+            let query = Dictionary((parts.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
+            data = try? await perform(method: "GET", path: String(parts.path.dropFirst()), query: query, body: nil, headers: [:])
+        } else if let url = URL(string: address), url.scheme == "https" {
+            data = try? await URLSession.shared.data(from: url).0
+        }
+        guard let data, let image = UIImage(data: data) else { return nil }
+        PictureCache.store(image, for: address)
+        return image
+    }
+
+    /// Sends one file the way a web form does.
+    func upload(_ path: String, field: String, data: Data, type: String) async throws {
+        let boundary = UUID().uuidString
+        var body = Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(field)\"; filename=\"\(field)\"\r\nContent-Type: \(type)\r\n\r\n".utf8)
+        body.append(data)
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        _ = try await perform(method: "POST", path: path, query: [:], body: body,
+                              headers: ["Content-Type": "multipart/form-data; boundary=\(boundary)"], timeout: 60)
     }
 
     func url(for path: String) -> URL? {
@@ -102,12 +139,22 @@ final class APIClient {
     }
 
     private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
-        if let wrapped = try? JSONCoding.decoder.decode(Envelope<T>.self, from: data) { return wrapped.data }
-        do { return try JSONCoding.decoder.decode(T.self, from: data) }
-        catch { throw APIError.decoding(String(describing: error)) }
+        do { return try JSONCoding.decoder.decode(Envelope<T>.self, from: data).data }
+        catch let wrapped {
+            do { return try JSONCoding.decoder.decode(T.self, from: data) }
+            catch {
+                // Screens keep showing their cached copy when this happens, so
+                // without a line in the log it looks like nothing is wrong.
+                // Names the field the app couldn't read, inside `data` or not.
+                let hasData = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["data"] != nil
+                let why = String(describing: hasData ? wrapped : error)
+                Self.log.error("Couldn't read \(String(describing: T.self), privacy: .public): \(why, privacy: .private)")
+                throw APIError.decoding(why)
+            }
+        }
     }
 
-    private func perform(method: String, path: String, query: [String: String], body: Data?, headers: [String: String]) async throws -> Data {
+    private func perform(method: String, path: String, query: [String: String], body: Data?, headers: [String: String], timeout: TimeInterval? = nil) async throws -> Data {
         guard let base = session.serverURL else { throw APIError.notConfigured }
         let wire = wirePath(path)
         var components = URLComponents(url: base.appending(path: wire), resolvingAgainstBaseURL: false)!
@@ -116,6 +163,7 @@ final class APIClient {
         }
         var request = URLRequest(url: components.url!)
         request.httpMethod = method
+        if let timeout { request.timeoutInterval = timeout }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let token = session.token {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -150,7 +198,7 @@ final class APIClient {
             // Next's own not-found page, not a route's JSON 404: this server
             // predates /api/v1. Use /api from now on and try once more.
             versioned = false
-            return try await perform(method: method, path: path, query: query, body: body, headers: headers)
+            return try await perform(method: method, path: path, query: query, body: body, headers: headers, timeout: timeout)
         default:
             let message = (try? JSONDecoder().decode(ErrorEnvelope.self, from: data))?.error?.message
             throw APIError.server(status: http.statusCode, message: message ?? "The server answered \(http.statusCode).")

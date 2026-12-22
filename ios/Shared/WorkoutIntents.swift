@@ -8,7 +8,8 @@ import AppIntents
 enum WorkoutIntentBridge {
     static var completeNextSet: (@MainActor () async -> Void)?
     static var skipRest: (@MainActor () async -> Void)?
-    static var addRest: (@MainActor (_ seconds: Double) async -> Void)?
+    static var addRest: (@MainActor () async -> Void)?
+    static var togglePause: (@MainActor () async -> Void)?
     /// Brings the workout up (or the Workouts tab when none runs). Set once the
     /// tabs exist; a request that arrives before that waits in `openRequested`.
     static var openWorkout: (@MainActor () -> Void)?
@@ -42,6 +43,17 @@ nonisolated struct CompleteNextSetIntent: LiveActivityIntent {
     }
 }
 
+nonisolated struct TogglePauseIntent: LiveActivityIntent {
+    static let title: LocalizedStringResource = "Pause or resume workout"
+    static let description = IntentDescription("Pauses the workout in progress, or carries on with a paused one.")
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        await WorkoutIntentBridge.togglePause?()
+        return .result()
+    }
+}
+
 nonisolated struct SkipRestIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Skip rest"
     static let description = IntentDescription("Ends the rest timer of the workout in progress.")
@@ -59,7 +71,7 @@ nonisolated struct AddRestIntent: LiveActivityIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        await WorkoutIntentBridge.addRest?(30)
+        await WorkoutIntentBridge.addRest?()
         return .result()
     }
 }

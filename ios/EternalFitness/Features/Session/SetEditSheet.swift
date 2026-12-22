@@ -334,7 +334,7 @@ private struct HoldButton: View {
         Image(systemName: symbol)
             .font(.headline.weight(.bold))
             .frame(width: 48, height: 48)
-            .background(Theme.cardRaised.opacity(task == nil ? 1 : 0.6), in: .rect(cornerRadius: 12, style: .continuous))
+            .background(Theme.cardRaised.opacity(task == nil ? 1 : 0.6), in: .rect(cornerRadius: Radius.control, style: .continuous))
             .scaleEffect(task == nil ? 1 : 0.94)
             .contentShape(.rect)
             .highPriorityGesture(
@@ -437,7 +437,7 @@ struct Ruler: View {
                 .padding(.horizontal, 8)
             }
             .frame(height: 80)
-            .background(Theme.card, in: .rect(cornerRadius: 18, style: .continuous))
+            .background(Theme.card, in: .rect(cornerRadius: Radius.card, style: .continuous))
             .contentShape(.rect)
             .gesture(dragGesture)
             .sensoryFeedback(.selection, trigger: value)
@@ -592,7 +592,7 @@ struct Chip<Label: View>: View {
                 .frame(maxWidth: .infinity, minHeight: 48)
                 .foregroundStyle(selected ? model.accent.onAccent : Color(.label))
                 .background(selected ? AnyShapeStyle(.tint) : AnyShapeStyle(Theme.cardRaised),
-                            in: .rect(cornerRadius: 14, style: .continuous))
+                            in: .rect(cornerRadius: Radius.control, style: .continuous))
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -634,9 +634,9 @@ struct BigStepper: View {
             .sensoryFeedback(.increase, trigger: ups)
             .sensoryFeedback(.decrease, trigger: downs)
             .sensoryFeedback(.impact(weight: .medium), trigger: spinning) { _, on in on }
-            .background(Theme.cardRaised, in: .rect(cornerRadius: 18, style: .continuous))
+            .background(Theme.cardRaised, in: .rect(cornerRadius: Radius.card, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
                     .strokeBorder(.tint, lineWidth: spinning ? 1.5 : 0)
             }
         }
@@ -703,7 +703,7 @@ struct PlatesView: View {
             .accessibilityElement(children: .combine)
         }
         .padding(14)
-        .background(Theme.card, in: .rect(cornerRadius: 18, style: .continuous))
+        .background(Theme.card, in: .rect(cornerRadius: Radius.card, style: .continuous))
     }
 
     private func summary(_ loading: PlateLoading) -> String {

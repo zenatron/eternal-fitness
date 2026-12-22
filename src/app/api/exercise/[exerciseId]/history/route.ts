@@ -4,7 +4,8 @@ import { db } from '@/lib/db';
 import { setEntries, userStats } from '@/lib/db/schema';
 import { and, asc, desc, eq } from 'drizzle-orm';
 import type { UserPersonalRecords, ExercisePR } from '@/types/personalRecords';
-import { canonicalExerciseKey, exerciseDisplayName, resolveExercise } from '@/lib/exerciseLookup';
+import { canonicalExerciseKey, exerciseDisplayName } from '@/lib/exerciseLookup';
+import { exerciseLookupFor } from '@/lib/userExerciseLookup';
 import { bestOneRepMax } from '@/utils/oneRepMax';
 import { errorResponse, successResponse } from '@/lib/api/response';
 
@@ -116,7 +117,7 @@ export async function GET(
     const displayName = exerciseDisplayName(key);
     // PRs are keyed by display name, which is what the write path stores.
     const exercisePR: ExercisePR = records[displayName] ?? records[key] ?? {};
-    const meta = resolveExercise(key);
+    const meta = (await exerciseLookupFor(userId))(key);
 
     return successResponse({
       exerciseKey: key,

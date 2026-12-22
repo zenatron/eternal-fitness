@@ -1,7 +1,7 @@
 import Foundation
 
 /// Display formatting, following the web app's copy rules: a set is written
-/// weight first ("135 lbs × 10"), units are "lbs"/"kg", big volumes shorten.
+/// reps first ("10 × 135 lbs"), units are "lbs"/"kg", big volumes shorten.
 enum Format {
     static func unit(_ metric: Bool) -> String { metric ? "kg" : "lbs" }
 

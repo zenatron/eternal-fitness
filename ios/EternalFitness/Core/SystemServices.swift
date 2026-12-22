@@ -5,10 +5,21 @@ import UserNotifications
 /// Owns the workout's Live Activity.
 final class LiveActivityController {
     private var activity: Activity<WorkoutActivityAttributes>?
+    /// The newest state not yet handed over, and the task handing it over. One
+    /// at a time: a set ticked off changes the state several times in a row,
+    /// and separate tasks could land in any order and leave an old one showing.
+    private var pending: WorkoutActivityAttributes.ContentState?
+    private var sending: Task<Void, Never>?
 
     init() {
         // Adopt one left behind by a previous launch rather than stacking a second.
         activity = Activity<WorkoutActivityAttributes>.activities.first
+    }
+
+    /// Going stale when rest ends has the system draw the activity again soon
+    /// after, so it moves on to the next set even while the app is suspended.
+    private static func content(_ state: WorkoutActivityAttributes.ContentState) -> ActivityContent<WorkoutActivityAttributes.ContentState> {
+        .init(state: state, staleDate: state.isResting ? state.restEndsAt : nil)
     }
 
     func start(name: String, state: WorkoutActivityAttributes.ContentState) {
@@ -16,21 +27,35 @@ final class LiveActivityController {
         if activity != nil { update(name: name, state: state); return }
         let accent = UserDefaults.standard.string(forKey: "accent").flatMap(AccentTheme.init(rawValue:)) ?? .forge
         activity = try? Activity.request(attributes: .init(workoutName: name, accentHex: accent.darkHex),
-                                         content: .init(state: state, staleDate: nil),
+                                         content: Self.content(state),
                                          pushType: nil)
     }
 
     func update(name: String, state: WorkoutActivityAttributes.ContentState) {
         guard let activity else { start(name: name, state: state); return }
+        pending = state
+        guard sending == nil else { return }
         nonisolated(unsafe) let target = activity
-        Task { await target.update(.init(state: state, staleDate: nil)) }
+        sending = Task { [weak self] in
+            while let next = self?.pending {
+                self?.pending = nil
+                await target.update(Self.content(next))
+            }
+            self?.sending = nil
+        }
     }
 
     func end() {
         guard let activity else { return }
         self.activity = nil
+        pending = nil
+        let last = sending
+        sending = nil
         nonisolated(unsafe) let target = activity
-        Task { await target.end(nil, dismissalPolicy: .immediate) }
+        Task {
+            await last?.value
+            await target.end(nil, dismissalPolicy: .immediate)
+        }
     }
 }
 

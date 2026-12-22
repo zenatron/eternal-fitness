@@ -10,7 +10,7 @@ final class AppModel {
     let session: Session
     let api: APIClient
     let workout: WorkoutController
-    /// Gyms, the one in use, and favourite exercises; kept on this device.
+    /// Gyms, the one in use, and favourite exercises.
     let gyms = GymStore()
 
     var profile: Profile?
@@ -34,6 +34,7 @@ final class AppModel {
     var needsSignIn = false
     /// A server named by an invite link, waiting for the sign-in screen to check it.
     var invitedServer: URL?
+    let notices = Notices()
     /// Bumped after a write that changes history, so list screens reload.
     var historyRevision = 0
 
@@ -51,7 +52,8 @@ final class AppModel {
         w.exerciseLookup = { [weak self] key in self?.exercise(key) }
         WorkoutIntentBridge.completeNextSet = { await w.completeNextSet() }
         WorkoutIntentBridge.skipRest = { w.skipRest() }
-        WorkoutIntentBridge.addRest = { w.adjustRest(by: $0) }
+        WorkoutIntentBridge.addRest = { w.adjustRest(by: RestStep.seconds) }
+        WorkoutIntentBridge.togglePause = { w.togglePause() }
         WatchWorkoutBridge.shared.onWristAction = { w.handleWrist($0) }
         WatchWorkoutBridge.shared.onStartRequest = { [weak self] request in
             await self?.startFromWatch(templateId: request.templateId, exerciseKey: request.exerciseKey) ?? "Eternal isn't ready on your iPhone."
@@ -76,6 +78,7 @@ final class AppModel {
         async let r: Void = loadRecovery()
         async let w: Void = workout.reconcile()
         _ = await (p, t, l, r, w)
+        await syncGyms()
         await syncTimeZone()
         // Push goes to installs, so only token sign-ins register.
         if session.token != nil {
@@ -97,7 +100,10 @@ final class AppModel {
         profile = p
         Self.useMetricSnapshot = p.useMetric
         // The account's theme wins unless this phone never had one set.
-        if let raw = p.accentTheme, let a = AccentTheme(rawValue: raw) { setAccentLocally(a) }
+        if accentUnsent {
+            // Picked with no signal: the choice here is the newer one.
+            await sendAccent()
+        } else if let raw = p.accentTheme, let a = AccentTheme(rawValue: raw) { setAccentLocally(a) }
     }
 
     /// The Watch started a workout: start the Eternal one to match, or pair
@@ -133,6 +139,30 @@ final class AppModel {
         }
     }
 
+    private var gymSync: Task<Void, Never>?
+
+    /// Keeps the account's gyms and favourites in step with this phone's.
+    /// Quiet when it can't: they work from here either way, and it tries again
+    /// on the next change or launch.
+    private func syncGyms() async {
+        guard let userId = profile?.id else { return }
+        struct Payload: Decodable { let setup: TrainingSetup? }
+        gyms.changed = { [weak self] in
+            self?.gymSync?.cancel()
+            self?.gymSync = Task { [weak self] in
+                // Ticking through a gym's equipment is one change, not ten.
+                try? await Task.sleep(for: .seconds(2))
+                if !Task.isCancelled { await self?.syncGyms() }
+            }
+        }
+        guard let remote: Payload = try? await api.getFresh("api/training-setup"), profile?.id == userId,
+              let mine = gyms.merge(remote.setup, userId: userId) else { return }
+        do {
+            try await api.sendIgnoringResult("PUT", "api/training-setup", body: mine)
+            gyms.sent(mine)
+        } catch {}
+    }
+
     func loadTemplates() async {
         if let list: [WorkoutTemplate] = try? await api.get("api/template") { templates = list }
     }
@@ -159,7 +189,11 @@ final class AppModel {
     func deleteExercise(_ exercise: LibraryExercise) async {
         guard let id = exercise.customId else { return }
         setLibrary(library.filter { $0.key != exercise.key })
-        try? await api.sendIgnoringResult("DELETE", "api/exercises/\(id)")
+        do { try await api.sendIgnoringResult("DELETE", "api/exercises/\(id)") }
+        catch {
+            setLibrary(library + [exercise])
+            notices.problem("\(exercise.name) wasn't deleted.", error) { Task { await self.deleteExercise(exercise) } }
+        }
     }
 
     func loadRecovery() async {
@@ -192,14 +226,47 @@ final class AppModel {
     func setAccent(_ a: AccentTheme) async {
         Haptics.tick()
         setAccentLocally(a)
-        struct Payload: Encodable { let accentTheme: String }
-        try? await api.sendIgnoringResult("PATCH", "api/profile", body: Payload(accentTheme: a.rawValue))
+        accentUnsent = true
+        await sendAccent()
     }
 
-    func setUseMetric(_ metric: Bool) async {
-        struct Payload: Encodable { let useMetric: Bool }
-        try? await api.sendIgnoringResult("PATCH", "api/profile", body: Payload(useMetric: metric))
+    /// Set until the account has the accent picked here.
+    private var accentUnsent: Bool {
+        get { UserDefaults.standard.bool(forKey: "accentUnsent") }
+        set { UserDefaults.standard.set(newValue, forKey: "accentUnsent") }
+    }
+
+    private func sendAccent() async {
+        struct Payload: Encodable { let accentTheme: String }
+        let sending = accent
+        do {
+            try await api.sendIgnoringResult("PATCH", "api/profile", body: Payload(accentTheme: sending.rawValue))
+            if accent == sending { accentUnsent = false }
+        } catch let error as APIError where error.isConnectivity {
+            // It shows here already; the next profile load sends it.
+        } catch { notices.problem("The accent is only changed on this phone.", error) }
+    }
+
+    /// Switches units. The server converts every weight it holds, unless
+    /// `convert` is false: then only the label changes, for numbers that were
+    /// in the other unit all along.
+    func setUseMetric(_ metric: Bool, convert: Bool) async {
+        struct Payload: Encodable { let useMetric: Bool; let convert: Bool }
+        do {
+            try await api.sendIgnoringResult("PATCH", "api/profile", body: Payload(useMetric: metric, convert: convert))
+        } catch {
+            notices.problem("Units weren't changed.", error)
+            return
+        }
+        // Everything cached is in the old unit.
+        ResponseCache.clear()
         await loadProfile()
+        async let t: Void = loadTemplates()
+        async let r: Void = loadRecovery()
+        async let l: Void = loadLibrary()
+        _ = await (t, r, l)
+        historyRevision += 1
+        Haptics.tick()
     }
 
     /// Streaks and calendar days are computed server-side in the person's
@@ -226,12 +293,32 @@ final class AppModel {
     func toggleFavorite(_ template: WorkoutTemplate) async {
         if let i = templates.firstIndex(where: { $0.id == template.id }) { templates[i].favorite.toggle() }
         Haptics.tick()
-        try? await api.sendIgnoringResult("POST", "api/template/\(template.id)/favorite")
+        do { try await api.sendIgnoringResult("POST", "api/template/\(template.id)/favorite") }
+        catch {
+            if let i = templates.firstIndex(where: { $0.id == template.id }) { templates[i].favorite = template.favorite }
+            notices.problem("\(template.name) wasn't \(template.favorite ? "removed from" : "added to") your favorites.", error)
+            return
+        }
         await loadTemplates()
     }
 
+    /// True once it's gone from the server.
+    @discardableResult
+    func deleteTemplate(_ template: WorkoutTemplate) async -> Bool {
+        let index = templates.firstIndex { $0.id == template.id }
+        templates.removeAll { $0.id == template.id }
+        do { try await api.sendIgnoringResult("DELETE", "api/template/\(template.id)") }
+        catch {
+            if let index { templates.insert(template, at: min(index, templates.count)) }
+            notices.problem("\(template.name) wasn't deleted.", error) { Task { await self.deleteTemplate(template) } }
+            return false
+        }
+        await loadTemplates()
+        return true
+    }
+
     func signOut() {
-        Task { await workout.discardLocalOnly() }
+        workout.forgetEverything()
         // Revoke this install's token on the server too, so it is not left
         // valid in the devices list. Best effort: offline, it stays until
         // revoked from another device.
@@ -241,6 +328,10 @@ final class AppModel {
             Task { try? await api.sendIgnoringResult("DELETE", "api/devices/current", headers: ["Authorization": "Bearer \(token)"]) }
         }
         PushRegistration.shared.forget()
+        gymSync?.cancel()
+        gyms.changed = nil
+        accentUnsent = false
+        PictureCache.clear()
         session.signOut()
         ResponseCache.clear()
         WidgetSnapshot.remove()
@@ -271,17 +362,6 @@ final class AppModel {
             Recovery.readiness(of: t, library: libraryByKey, recovery: recovery).map { (t, $0.score, $0.tired) }
         }
         .sorted { $0.score > $1.score }
-    }
-}
-
-extension WorkoutController {
-    /// Drops local workout state without telling the server (sign-out).
-    func discardLocalOnly() async {
-        WatchWorkoutBridge.shared.discard()
-        Storage.remove(Storage.activeFile)
-        Storage.remove(Storage.dirtyFile)
-        Storage.remove(Storage.pendingFile)
-        Storage.remove(Storage.pendingQueueFile)
     }
 }
 

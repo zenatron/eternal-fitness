@@ -23,15 +23,26 @@ private extension WorkoutActivityAttributes {
     var ember: Color { let c = accentRGB; return Color(red: c.red, green: c.green, blue: c.blue) }
 }
 
+private extension ActivityViewContext<WorkoutActivityAttributes> {
+    /// The state to draw. The activity only goes stale when its rest runs out
+    /// (see LiveActivityController), so a stale one has no rest left to show.
+    /// The system gets to it within half a minute or so, not on the second.
+    var shown: WorkoutActivityAttributes.ContentState {
+        var state = state
+        if isStale { state.restEndsAt = nil }
+        return state
+    }
+}
+
 struct WorkoutLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: WorkoutActivityAttributes.self) { context in
-            LockScreenView(name: context.attributes.workoutName, state: context.state)
+            LockScreenView(name: context.attributes.workoutName, state: context.shown)
                 .environment(\.ember, context.attributes.ember)
                 .activityBackgroundTint(nil)
                 .widgetURL(URL(string: "eternalfitness://workout"))
         } dynamicIsland: { context in
-            let state = context.state
+            let state = context.shown
             let ember = context.attributes.ember
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
@@ -49,23 +60,28 @@ struct WorkoutLiveActivity: Widget {
                         .padding(.trailing, 4)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
+                    // The island has the Lock Screen's height cap plus a header
+                    // row, so the button shares the ticks' row here as well: on
+                    // a row of its own its bottom edge was cut off.
                     VStack(alignment: .leading, spacing: 10) {
                         NowBlock(state: state, timerSize: .title)
-                        SetTicks(done: state.completedSets, total: state.totalSets)
-                        ActionRow(state: state)
+                        HStack(spacing: 12) {
+                            SetTicks(done: state.completedSets, total: state.totalSets)
+                            ActionRow(state: state).fixedSize()
+                        }
                     }
                     .padding(.horizontal, 4)
                     .environment(\.ember, ember)
                     .dynamicTypeSize(...DynamicTypeSize.large)
                 }
             } compactLeading: {
-                Image(systemName: state.restEndsAt != nil ? "timer" : "flame.fill").foregroundStyle(ember)
+                Image(systemName: state.symbol).foregroundStyle(ember)
             } compactTrailing: {
                 TimerText(state: state)
                     .font(.system(.body, weight: .bold).width(.compressed))
                     .frame(maxWidth: 52)
             } minimal: {
-                Image(systemName: state.restEndsAt != nil ? "timer" : "flame.fill").foregroundStyle(ember)
+                Image(systemName: state.symbol).foregroundStyle(ember)
             }
             .widgetURL(URL(string: "eternalfitness://workout"))
             .keylineTint(ember)
@@ -74,6 +90,9 @@ struct WorkoutLiveActivity: Widget {
 }
 
 private extension WorkoutActivityAttributes.ContentState {
+    /// What the workout is doing, for the Dynamic Island's one-glyph spots.
+    var symbol: String { isResting ? "timer" : elapsedOrigin == nil ? "pause.fill" : "flame.fill" }
+
     /// "♥︎ 128 · 212 kcal" while the Watch records alongside.
     var watchFigures: String? {
         let parts = [heartRate.map { "♥︎ \($0)" }, activeCalories.map { "\($0) kcal" }].compactMap { $0 }
@@ -100,11 +119,10 @@ private struct TimerText: View {
     }
 }
 
-/// The Lock Screen banner. The system caps it at 160 pt tall and, past that,
-/// draws nothing at all: a black box. So it is two rows with room to spare
-/// (about 115 pt at the default text size), and text size is capped where
-/// the rows would still fit: what's next beside the clock, then the set
-/// ticks beside the one button.
+/// The Lock Screen banner. The system caps it at 160 pt tall, so it is two
+/// rows with room to spare (about 115 pt at the default text size), and text
+/// size is capped where the rows would still fit: what's next beside the
+/// clock, then the set ticks beside the one button.
 private struct LockScreenView: View {
     let name: String
     let state: WorkoutActivityAttributes.ContentState
@@ -116,7 +134,7 @@ private struct LockScreenView: View {
                      compact: true)
             HStack(spacing: 12) {
                 SetTicks(done: state.completedSets, total: state.totalSets)
-                ActionRow(state: state, compact: true).fixedSize()
+                ActionRow(state: state).fixedSize()
             }
         }
         .padding(.horizontal, 16)
@@ -138,7 +156,7 @@ private struct NowBlock: View {
     /// Lock Screen: a smaller name line, to stay well inside the height cap.
     var compact = false
 
-    private var resting: Bool { state.restEndsAt.map { $0 > .now } ?? false }
+    private var resting: Bool { state.isResting }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 12) {
@@ -163,10 +181,20 @@ private struct NowBlock: View {
             }
             Spacer(minLength: 0)
             VStack(alignment: .trailing, spacing: 0) {
-                TimerText(state: state)
+                // A live timer's ideal width is as wide as it can get, so sizing
+                // this column to fit (`fixedSize`) pushed everything else out of
+                // the banner and left it black. A hidden figure sets the width
+                // instead, and the timer draws inside it.
+                Text(resting ? "00:00" : "0:00:00")
+                    .hidden()
+                    .overlay(alignment: .trailing) {
+                        TimerText(state: state)
+                            .foregroundStyle(resting ? ember : .primary)
+                            .contentTransition(.numericText(countsDown: resting))
+                    }
                     .font(.system(timerSize, weight: .heavy).width(.compressed))
-                    .foregroundStyle(resting ? ember : .primary)
-                    .contentTransition(.numericText(countsDown: resting))
+                    .monospacedDigit()
+                    .lineLimit(1)
                 Text(resting ? "rest" : state.elapsedOrigin == nil ? "paused" : "elapsed")
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(.secondary)
@@ -202,29 +230,40 @@ private struct SetTicks: View {
 
 /// The two moments you reach for the phone between sets, as buttons that work
 /// without unlocking: tick off the set you just did, or deal with the rest timer.
+/// Sized to their labels, to sit beside the set ticks.
 private struct ActionRow: View {
     @Environment(\.ember) private var ember
     let state: WorkoutActivityAttributes.ContentState
-    /// Lock Screen: sized to its label, beside the ticks, instead of filling a row.
-    var compact = false
 
     var body: some View {
         HStack(spacing: 8) {
-            if let end = state.restEndsAt, end > .now {
+            if state.isResting {
                 Button(intent: AddRestIntent()) {
-                    Label("30s", systemImage: "plus").frame(maxWidth: compact ? nil : .infinity)
+                    Label("30s", systemImage: "plus")
                 }
                 .buttonStyle(.bordered)
                 .tint(.primary)
                 Button(intent: SkipRestIntent()) {
-                    Label(compact ? "Skip" : "Skip rest", systemImage: "forward.end.fill").frame(maxWidth: compact ? nil : .infinity)
+                    Label("Skip", systemImage: "forward.end.fill")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(ember)
+                .foregroundStyle(.black)
+            } else if state.elapsedOrigin == nil {
+                Button(intent: TogglePauseIntent()) {
+                    Label("Resume", systemImage: "play.fill")
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(ember)
                 .foregroundStyle(.black)
             } else if state.currentExercise != nil {
+                Button(intent: TogglePauseIntent()) {
+                    Label("Pause", systemImage: "pause.fill").labelStyle(.iconOnly)
+                }
+                .buttonStyle(.bordered)
+                .tint(.primary)
                 Button(intent: CompleteNextSetIntent()) {
-                    Label("Done", systemImage: "checkmark").frame(maxWidth: compact ? nil : .infinity)
+                    Label("Done", systemImage: "checkmark")
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(ember)
@@ -233,7 +272,7 @@ private struct ActionRow: View {
             }
         }
         .font(.subheadline.weight(.bold))
-        .controlSize(compact ? .small : .regular)
+        .controlSize(.small)
         .buttonBorderShape(.capsule)
     }
 }

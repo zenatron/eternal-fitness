@@ -36,7 +36,21 @@ final class Session {
             cookies = stored
         }
         if let data = Keychain.get(Self.tokenAccount) { token = String(data: data, encoding: .utf8) }
+        #if DEBUG
+        // `-devServer http://localhost:3000 -devToken eft_…`: a signed-in
+        // launch against a local server, for the simulator and UI tests.
+        // Nothing is stored, so the next ordinary launch is unaffected.
+        let args = UserDefaults.standard
+        if let server = args.string(forKey: "devServer").flatMap(Self.normalise), let dev = args.string(forKey: "devToken") {
+            (serverURL, token, cookies) = (server, dev, [])
+        }
+        #endif
     }
+
+    #if DEBUG
+    /// Signed in to `server` in memory only, for tests.
+    init(server: URL, token: String) { serverURL = server; self.token = token }
+    #endif
 
     /// Accepts "fitness.example.com", "https://fitness.example.com/" or a LAN
     /// address, and returns the normalised origin, or nil if it is not a URL.

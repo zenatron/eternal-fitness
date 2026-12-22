@@ -9,7 +9,7 @@ const USER = 'it-complete-snapshot';
 mock.module('@/lib/auth', () => ({ getUserId: async () => USER, auth: async () => null }));
 
 const { db } = await import('@/lib/db');
-const { activeWorkouts, monthlyStats, users, userStats, workoutSessions } = await import('@/lib/db/schema');
+const { activeWorkouts, monthlyStats, users, userStats, workoutSessions, workoutTemplates } = await import('@/lib/db/schema');
 const { POST } = await import('@/app/api/session/active/complete/route');
 
 const RUN = !!process.env.TEST_DATABASE_URL;
@@ -89,5 +89,22 @@ describe.skipIf(!RUN)('completion from a snapshot (integration)', () => {
     const res = await complete({ duration: 60 }, 'complete:adhoc:3');
     expect(res.status).toBe(409);
     expect((await res.json()).error.details.code).toBe('no_active_session');
+  });
+
+  test('finishing a workout planned for that day takes it off the schedule', async () => {
+    const [saved] = await db.insert(workoutTemplates).values({ name: 'Push', userId: USER, workoutData: template as never }).returning();
+    const plan = (scheduledAt: string, notes: string) => ({ userId: USER, workoutTemplateId: saved.id, scheduledAt: new Date(scheduledAt), notes });
+    const [due, later] = await db.insert(workoutSessions)
+      .values([plan('2026-12-10T08:00:00Z', 'Go heavy'), plan('2026-12-12T08:00:00Z', 'Next')]).returning();
+    const res = await complete({
+      duration: 1800, completedAt: '2026-12-10T19:00:00.000Z',
+      snapshot: { ...snapshot('2026-12-10T18:00:00.000Z'), templateId: saved.id },
+    }, 'complete:planned');
+    const { data } = await res.json();
+    const rows = await db.select().from(workoutSessions).where(eq(workoutSessions.workoutTemplateId, saved.id));
+    expect(rows.map((r) => r.id).sort()).toEqual([data.session.id, later.id].sort());
+    const done = rows.find((r) => r.id === data.session.id)!;
+    expect(done.notes).toBe('Go heavy');
+    expect(done.scheduledAt).toEqual(due.scheduledAt);
   });
 });

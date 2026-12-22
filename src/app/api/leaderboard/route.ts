@@ -3,6 +3,7 @@ import { getUserId } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { users, userStats, workoutSessions } from '@/lib/db/schema';
 import { and, eq, desc, gt, gte, inArray, isNotNull, count } from 'drizzle-orm';
+import { reactionsFor } from '@/lib/reactions';
 import { getLevel } from '@/utils/levels';
 
 export async function GET() {
@@ -83,21 +84,43 @@ export async function GET() {
     const ids = leaderboard.map(u => u.userId);
     const recentRows = ids.length
       ? await db
-          .select({ userId: workoutSessions.userId, completedAt: workoutSessions.completedAt, xp: workoutSessions.xpAwarded })
+          .select({ id: workoutSessions.id, userId: workoutSessions.userId, completedAt: workoutSessions.completedAt, xp: workoutSessions.xpAwarded })
           .from(workoutSessions)
           .where(and(inArray(workoutSessions.userId, ids), gte(workoutSessions.completedAt, since)))
       : [];
     const week = new Map<string, { xp: number; recent: string[] }>();
+    // Each person's newest workout this week: the one Crew lets others cheer.
+    const latest = new Map<string, { id: string; at: Date }>();
     for (const row of recentRows) {
       if (!row.completedAt) continue;
       const entry = week.get(row.userId) ?? { xp: 0, recent: [] };
       entry.xp += row.xp ?? 0;
       entry.recent.push(row.completedAt.toISOString());
       week.set(row.userId, entry);
+      const newest = latest.get(row.userId);
+      if (!newest || row.completedAt > newest.at) latest.set(row.userId, { id: row.id, at: row.completedAt });
     }
+    const [cheers, faces] = await Promise.all([
+      reactionsFor([...latest.values()].map(l => l.id)),
+      ids.length
+        ? db
+            .select({ id: users.id, image: users.image, avatarUpdatedAt: users.avatarUpdatedAt })
+            .from(users)
+            .where(inArray(users.id, ids))
+        : [],
+    ]);
+    const pictures = new Map(faces.map(f => [
+      f.id,
+      f.avatarUpdatedAt
+        ? `/api/crew/${encodeURIComponent(f.id)}/avatar?v=${f.avatarUpdatedAt.getTime()}`
+        : f.image,
+    ]));
     const withWeek = leaderboard.map(u => {
       const w = week.get(u.userId);
-      return { ...u, weekXp: w?.xp ?? 0, weekWorkouts: w?.recent.length ?? 0, recent: (w?.recent ?? []).sort() };
+      const l = latest.get(u.userId);
+      return { ...u, avatarUrl: pictures.get(u.userId) ?? null,
+        latest: l ? { sessionId: l.id, at: l.at.toISOString(), reactions: cheers.get(l.id) ?? [] } : null,
+        weekXp: w?.xp ?? 0, weekWorkouts: w?.recent.length ?? 0, recent: (w?.recent ?? []).sort() };
     });
 
     const currentUserRank = leaderboard.find(u => u.isCurrentUser)?.rank ?? null;

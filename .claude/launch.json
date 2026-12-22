@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "eternal-dev",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["DATABASE_URL=postgresql://eternal:eternal@localhost:5434/eternal_fitness", "bun", "run", "dev"],
+      "port": 3000
+    }
+  ]
+}

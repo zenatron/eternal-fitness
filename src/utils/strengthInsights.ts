@@ -13,15 +13,15 @@
  * does the reading and the time-zone bucketing, this does the maths, and the
  * tests drive it with fixed data.
  *
- * Weights are compared in whatever unit they were logged in. Mixing units in
- * one history would skew a trend, but no screen in the app converts stored
- * sets either, so this is no worse than the history it reads.
+ * Weights are compared as stored. That is one unit throughout: changing units
+ * converts the whole history (see lib/workout/convertUnits.ts).
  */
 
 import { bestOneRepMax, type SetLike } from '@/utils/oneRepMax';
 import { computeRegionLoad, type LoadSet } from '@/utils/muscleLoad';
 import { regionsForMuscle, REGION_META, BODY_REGIONS, type BodyRegion } from '@/lib/muscleRegions';
 import { canonicalExerciseKey, exerciseDisplayName, resolveExercise } from '@/lib/exerciseLookup';
+import type { ExerciseLookup } from '@/lib/userExerciseLookup';
 import { addDays, daysBetween, startOfWeek, type DayKey } from '@/utils/datetime';
 
 export interface InsightExercise {
@@ -139,8 +139,8 @@ export const STALL_DAYS = 21;
 const RECENT_WEEKS = 4;
 
 /** The single region an exercise is credited to for strength. */
-export function primaryRegion(exerciseKey: string): BodyRegion | null {
-  const muscles = resolveExercise(exerciseKey)?.muscles ?? [];
+export function primaryRegion(exerciseKey: string, lookup: ExerciseLookup = resolveExercise): BodyRegion | null {
+  const muscles = lookup(exerciseKey)?.muscles ?? [];
   const first = muscles[0];
   if (!first) return null;
   // For a broad group ("Back") take the region it weights most heavily, so a
@@ -173,7 +173,11 @@ function slopePerWeek(points: StrengthPoint[]): number | null {
 }
 
 /** Trend for one exercise from its per-session best sets, oldest first. */
-export function exerciseTrend(key: string, points: StrengthPoint[]): ExerciseTrend | null {
+export function exerciseTrend(
+  key: string,
+  points: StrengthPoint[],
+  lookup: ExerciseLookup = resolveExercise,
+): ExerciseTrend | null {
   if (points.length === 0) return null;
   const sorted = [...points].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
 
@@ -196,7 +200,7 @@ export function exerciseTrend(key: string, points: StrengthPoint[]): ExerciseTre
   return {
     key,
     name: exerciseDisplayName(key),
-    region: primaryRegion(key),
+    region: primaryRegion(key, lookup),
     points: sorted,
     start,
     current,
@@ -230,7 +234,7 @@ export function weekRange(from: DayKey, to: DayKey): DayKey[] {
  */
 export function buildStrengthInsights(
   sessions: readonly InsightSession[],
-  { from, today }: { from: DayKey | null; today: DayKey }
+  { from, today, lookup = resolveExercise }: { from: DayKey | null; today: DayKey; lookup?: ExerciseLookup }
 ): StrengthInsights {
   const ordered = [...sessions].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
   const firstDay = from ?? ordered[0]?.day ?? today;
@@ -248,7 +252,7 @@ export function buildStrengthInsights(
     // Region load for the volume view. Computed per session, summed per week.
     const age = daysBetween(session.day, today);
     if (wi !== undefined || (age >= 0 && age < 7)) {
-      const load = computeRegionLoad(session.exercises);
+      const load = computeRegionLoad(session.exercises, lookup);
       for (const r of BODY_REGIONS) {
         if (wi !== undefined) weeklyLoad[wi][r] += load[r];
         if (age >= 0 && age < 7) lastSeven[r] += load[r];
@@ -282,7 +286,7 @@ export function buildStrengthInsights(
   }
 
   const exercises = [...byExercise.entries()]
-    .map(([key, points]) => exerciseTrend(key, points))
+    .map(([key, points]) => exerciseTrend(key, points, lookup))
     .filter((t): t is ExerciseTrend => t !== null)
     .map((t) => {
       const lastBestDay = lastNewBest(t.points);

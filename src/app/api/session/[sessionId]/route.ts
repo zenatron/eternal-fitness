@@ -9,6 +9,7 @@ import { computeStreakFromHistory, getStreakBaseline, unwindWorkoutCompletion } 
 import { monthOf, dayKeyOf } from '@/utils/datetime';
 import { getUserTimeZone } from '@/lib/userTimeZone';
 import { errorResponse, successResponse } from '@/lib/api/response';
+import { reactionsFor } from '@/lib/reactions';
 import { recomputePerformanceVolume } from '@/lib/volume';
 import { rebuildPersonalRecords } from '@/utils/personalRecords';
 import { legacyWorkoutXP } from '@/lib/xp';
@@ -72,7 +73,8 @@ export async function GET(
       return errorResponse('Session not found or access denied', 404, { sessionId });
     }
 
-    return successResponse(session);
+    const reactions = (await reactionsFor([session.id])).get(session.id) ?? [];
+    return successResponse({ ...session, reactions });
   } catch (error) {
     return errorResponse('Internal Server Error', 500, error instanceof Error ? error.message : String(error));
   }

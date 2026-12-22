@@ -63,12 +63,19 @@ struct HistoryView: View {
                         .matchedTransitionSource(id: s.id, in: zoom)
                         .listRowBackground(Theme.card)
                     }
-                    if monthIncomplete && !sessions.isEmpty {
+                    if monthIncomplete, !sessions.isEmpty, let error, !loading {
+                        VStack(alignment: .leading, spacing: Space.s) {
+                            Text("Couldn't load the rest of this month. \(error.localizedDescription)").foregroundStyle(.secondary)
+                            Button("Try again") { Task { await retry() } }.font(.body.weight(.semibold))
+                        }
+                        .padding(.vertical, Space.xs)
+                        .listRowBackground(Theme.card)
+                    } else if monthIncomplete && !sessions.isEmpty {
                         HStack { Spacer(); ProgressView(); Spacer() }
                             .listRowBackground(Color.clear)
                     }
                 } header: {
-                    listHeader
+                    sessionsHeader
                 }
             }
             .overlay {
@@ -80,7 +87,7 @@ struct HistoryView: View {
                         } description: {
                             Text("Finished workouts show up here. Forgot to track one? Log it after the fact.")
                         } actions: {
-                            Button("Log a past workout") { logging = true }.buttonStyle(.bordered)
+                            Button("Log a past workout") { logging = true }.secondaryAction()
                         }
                     } else { ProgressView() }
                 }
@@ -108,7 +115,7 @@ struct HistoryView: View {
 
     // MARK: Pieces
 
-    private var listHeader: some View {
+    private var sessionsHeader: some View {
         HStack(alignment: .firstTextBaseline) {
             if let day {
                 Text(day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
@@ -120,15 +127,13 @@ struct HistoryView: View {
                 Text(isCurrentMonth ? "This month" : month.formatted(.dateTime.month(.wide)))
             }
         }
-        .font(.headline)
-        .foregroundStyle(Color(.label))
-        .textCase(nil)
+        .listHeader()
     }
 
     @ViewBuilder
     private var emptyRow: some View {
         if let day {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Space.m) {
                 Text(calendar.isDateInToday(day) ? "Nothing logged yet today." : "Nothing logged on this day.")
                     .foregroundStyle(.secondary)
                 if day <= .now {
@@ -141,12 +146,12 @@ struct HistoryView: View {
                     .font(.body.weight(.semibold))
                 }
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, Space.s)
             .listRowBackground(Theme.card)
         } else {
             Text(isCurrentMonth ? "No workouts yet this month." : "No workouts this month.")
                 .foregroundStyle(.secondary)
-                .padding(.vertical, 6)
+                .padding(.vertical, Space.s)
                 .listRowBackground(Theme.card)
         }
     }
@@ -166,6 +171,13 @@ struct HistoryView: View {
         reachedEnd = false
         if sessions.isEmpty, let cached: SessionPage = model.api.cached("api/session-json", query: ["limit": "30"]) { sessions = cached.sessions }
         await fetch(replacing: true)
+        await fill()
+    }
+
+    /// Carries on from the page that failed; from the top if that was the first.
+    private func retry() async {
+        guard cursor != nil else { return await reload() }
+        error = nil
         await fill()
     }
 
@@ -190,8 +202,8 @@ struct HistoryView: View {
             reachedEnd = page.nextCursor == nil
             error = nil
         } catch {
+            // Not the end of the history, just as far as it got.
             self.error = error
-            reachedEnd = true
         }
     }
 }
@@ -211,47 +223,30 @@ private struct MonthCalendar: View {
 
     private var calendar: Calendar { .current }
 
-    private struct DayLoad { var count = 0; var volume = 0.0 }
-
-    private var byDay: [Date: DayLoad] {
-        var out: [Date: DayLoad] = [:]
+    private var days: [HeatDay] {
+        var logged: [Date: HeatDay] = [:]
         for s in sessions {
             guard let at = s.completedAt else { continue }
             let d = calendar.startOfDay(for: at)
-            out[d, default: DayLoad()].count += 1
-            out[d, default: DayLoad()].volume += s.totalVolume
+            logged[d, default: HeatDay(date: d)].count += 1
+            logged[d, default: HeatDay(date: d)].volume += s.totalVolume
         }
-        return out
-    }
-
-    /// Leading blanks then every day of the month.
-    private var cells: [Date?] {
         guard let range = calendar.range(of: .day, in: .month, for: month) else { return [] }
-        let weekday = calendar.component(.weekday, from: month)
-        let blanks = (weekday - calendar.firstWeekday + 7) % 7
-        let days = range.compactMap { calendar.date(byAdding: .day, value: $0 - 1, to: month) }
-        return Array(repeating: nil, count: blanks) + days
-    }
-
-    private var weekdaySymbols: [String] {
-        let symbols = calendar.veryShortStandaloneWeekdaySymbols
-        let first = calendar.firstWeekday - 1
-        return Array(symbols[first...] + symbols[..<first])
+        return range.compactMap { calendar.date(byAdding: .day, value: $0 - 1, to: month) }.map { logged[$0] ?? HeatDay(date: $0) }
     }
 
     var body: some View {
-        let load = byDay
-        let heaviest = load.values.map(\.volume).max() ?? 0
+        let days = days
         let volume = sessions.reduce(0) { $0 + $1.totalVolume }
 
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Space.l) {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(month.formatted(.dateTime.month(.wide).year()))
                         .font(.title2.weight(.bold))
                         .contentTransition(.numericText())
                     Text(sessions.isEmpty ? "No workouts" : Format.count(sessions.count, "workout")
-                         + " · " + Format.count(load.count, "day")
+                         + " · " + Format.count(days.filter { $0.count > 0 }.count, "day")
                          + (volume > 0 ? " · " + Format.volume(volume, metric: metric) : ""))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -259,41 +254,13 @@ private struct MonthCalendar: View {
                 }
                 .accessibilityElement(children: .combine)
                 Spacer(minLength: 8)
-                HStack(spacing: 4) {
+                HStack(spacing: Space.xs) {
                     pager("chevron.left", label: "Previous month", enabled: canGoBack) { page(-1) }
                     pager("chevron.right", label: "Next month", enabled: canGoForward) { page(1) }
                 }
             }
 
-            VStack(spacing: 6) {
-                HStack(spacing: 6) {
-                    ForEach(Array(weekdaySymbols.enumerated()), id: \.offset) { _, s in
-                        Text(s)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-                .accessibilityHidden(true)
-
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7), spacing: 6) {
-                    ForEach(Array(cells.enumerated()), id: \.offset) { _, date in
-                        if let date {
-                            let l = load[date]
-                            DayTile(date: date, count: l?.count ?? 0,
-                                    heat: l.map { heaviest > 0 && $0.volume > 0 ? 0.3 + 0.7 * $0.volume / heaviest : 0.45 },
-                                    volume: l?.volume ?? 0, metric: metric,
-                                    selected: selected.map { calendar.isDate($0, inSameDayAs: date) } ?? false) {
-                                withAnimation(.snappy) {
-                                    selected = (selected.map { calendar.isDate($0, inSameDayAs: date) } ?? false) ? nil : date
-                                }
-                            }
-                        } else {
-                            Color.clear.aspectRatio(1, contentMode: .fit).accessibilityHidden(true)
-                        }
-                    }
-                }
-            }
+            HeatCalendar(days: days, metric: metric, selected: $selected)
             .contentShape(Rectangle())
             .simultaneousGesture(
                 DragGesture(minimumDistance: 24).onEnded { g in
@@ -319,74 +286,6 @@ private struct MonthCalendar: View {
     }
 }
 
-private struct DayTile: View {
-    let date: Date
-    let count: Int
-    /// nil when nothing was logged.
-    let heat: Double?
-    let volume: Double
-    let metric: Bool
-    let selected: Bool
-    let tap: () -> Void
-
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    private var isToday: Bool { Calendar.current.isDateInToday(date) }
-    private var isFuture: Bool { date > .now && !isToday }
-
-    var body: some View {
-        Button(action: tap) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(heat.map { Heat.color($0) } ?? Color.clear)
-                if isToday && heat == nil {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(.tint, lineWidth: 1.5)
-                }
-                if selected {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color(.label), lineWidth: 2.5)
-                        .padding(-3)
-                }
-                VStack(spacing: 2) {
-                    Text(date.formatted(.dateTime.day()))
-                        .font(.callout.weight(heat == nil ? .regular : .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(numberStyle)
-                    if count > 1 {
-                        // Two sessions on one day: a pair of pips under the date.
-                        HStack(spacing: 3) {
-                            ForEach(0..<min(count, 3), id: \.self) { _ in Circle().frame(width: 4, height: 4) }
-                        }
-                        .foregroundStyle(numberStyle)
-                    }
-                }
-            }
-            .aspectRatio(1, contentMode: .fit)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(isFuture)
-        .accessibilityLabel(accessibility)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    /// Dark figures on the yellow end of the ramp, white on the red end.
-    private var numberStyle: AnyShapeStyle {
-        if let heat {
-            return heat >= 0.68 ? AnyShapeStyle(Color.black.opacity(0.85)) : AnyShapeStyle(Color.white)
-        }
-        if isFuture { return AnyShapeStyle(.tertiary) }
-        return isToday ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary)
-    }
-
-    private var accessibility: String {
-        let d = date.formatted(.dateTime.weekday(.wide).day().month(.wide))
-        guard count > 0 else { return isToday ? "\(d), today, nothing logged" : "\(d), nothing logged" }
-        return "\(d), " + Format.count(count, "workout") + (volume > 0 ? ", " + Format.volume(volume, metric: metric) : "")
-    }
-}
-
 // MARK: - Row
 
 struct SessionRow: View {
@@ -394,7 +293,7 @@ struct SessionRow: View {
     let metric: Bool
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: Space.l) {
             VStack(spacing: 0) {
                 Text(session.completedAt?.formatted(.dateTime.day()) ?? "–").font(.figure(.title2)).monospacedDigit()
                 Text(session.completedAt?.formatted(.dateTime.weekday(.abbreviated)) ?? "")
@@ -418,7 +317,7 @@ struct SessionRow: View {
                     .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, Space.xs)
         .accessibilityElement(children: .combine)
     }
 }

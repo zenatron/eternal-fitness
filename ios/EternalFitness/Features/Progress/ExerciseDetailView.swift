@@ -23,7 +23,7 @@ struct ExerciseDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 16) {
+            VStack(spacing: Space.l) {
                 // Exercise names run long ("Cable Rope Hammer Curls"), and a
                 // system large title never wraps; it truncates. This one wraps.
                 if history != nil {
@@ -36,10 +36,10 @@ struct ExerciseDetailView: View {
                 }
                 if let h = history { content(h) }
                 else if let error { LoadFailed(error: error, retry: load) }
-                else { ProgressView().padding(40) }
+                else { ProgressView().padding(Space.xxl) }
             }
             .padding(.horizontal)
-            .padding(.bottom, 24)
+            .padding(.bottom, Space.xl)
             .frame(maxWidth: 720)
             .frame(maxWidth: .infinity)
         }
@@ -79,7 +79,7 @@ struct ExerciseDetailView: View {
         }
         if h.history.count >= 2 && h.exerciseType != "cardio" {
             Card {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: Space.m) {
                     Picker("Series", selection: $series) {
                         ForEach(Series.allCases) { Text($0.rawValue).tag($0) }
                     }
@@ -104,8 +104,8 @@ struct ExerciseDetailView: View {
                                         Text(Format.number(y, maxFraction: 0)).font(.figure(.headline)).monospacedDigit()
                                         Text(p.performedAt.formatted(.dateTime.month().day())).font(.caption2).foregroundStyle(.secondary)
                                     }
-                                    .padding(6)
-                                    .background(Theme.cardRaised, in: .rect(cornerRadius: 8))
+                                    .padding(Space.s)
+                                    .background(Theme.cardRaised, in: .rect(cornerRadius: Radius.chip))
                                 }
                         }
                     }
@@ -117,12 +117,12 @@ struct ExerciseDetailView: View {
         }
         Card(padding: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                SectionLabel("Sessions").padding([.horizontal, .top], 16).padding(.bottom, 6)
+                SectionLabel("Sessions").padding([.horizontal, .top], Space.l).padding(.bottom, Space.s)
                 if h.history.isEmpty {
-                    Text("You haven't logged this one yet.").foregroundStyle(.secondary).padding(16)
+                    Text("You haven't logged this one yet.").foregroundStyle(.secondary).padding(Space.l)
                 }
                 ForEach(Array(h.history.sorted { $0.performedAt > $1.performedAt }.enumerated()), id: \.element.id) { i, p in
-                    if i > 0 { Divider().padding(.leading, 16) }
+                    if i > 0 { Divider().padding(.leading, Space.l) }
                     NavigationLink(value: p.sessionId) {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
@@ -136,13 +136,13 @@ struct ExerciseDetailView: View {
                                 Text(Format.duration(seconds: d))
                             }
                         }
-                        .padding(.horizontal, 16).padding(.vertical, 12)
+                        .padding(.horizontal, Space.l).padding(.vertical, Space.m)
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.bottom, 4)
+            .padding(.bottom, Space.xs)
         }
         .navigationDestination(for: String.self) { SessionDetailView(sessionId: $0) }
     }

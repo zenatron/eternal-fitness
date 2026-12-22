@@ -19,7 +19,7 @@ struct DevicesView: View {
     @State private var revoking: SignedInDevice?
 
     var body: some View {
-        List {
+        CardList {
             if let devices {
                 Section {
                     ForEach(devices) { device in
@@ -39,8 +39,6 @@ struct DevicesView: View {
                 ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(Theme.background)
         .navigationTitle("Devices")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
@@ -57,7 +55,7 @@ struct DevicesView: View {
 
     private func row(_ device: SignedInDevice) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
+            HStack(spacing: Space.s) {
                 Text(device.name)
                 if device.current {
                     Text("This device").font(.caption.weight(.semibold)).foregroundStyle(.tint)

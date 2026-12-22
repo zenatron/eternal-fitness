@@ -80,6 +80,10 @@ nonisolated enum JSONCoding {
     }
 
     static func isoString(_ date: Date) -> String {
-        date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        // The style cuts milliseconds off rather than rounding, and a Date holds
+        // .123 as .12299…: written and read back, it would lose 1 ms each time.
+        // A workout is identified by its start, so that has to survive.
+        let ms = (date.timeIntervalSince1970 * 1000).rounded()
+        return Date(timeIntervalSince1970: (ms + 0.1) / 1000).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
     }
 }

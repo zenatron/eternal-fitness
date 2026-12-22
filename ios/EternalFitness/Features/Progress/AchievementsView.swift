@@ -39,7 +39,7 @@ struct AchievementsView: View {
                     Card(padding: 0) {
                         VStack(spacing: 0) {
                             ForEach(Array(tracks.enumerated()), id: \.element.id) { i, track in
-                                if i > 0 { Divider().padding(.leading, 16) }
+                                if i > 0 { Divider().padding(.leading, Space.l) }
                                 NavigationLink { TrackDetail(track: track, metric: model.useMetric) } label: {
                                     TrackRow(track: track, metric: model.useMetric)
                                 }
@@ -47,10 +47,10 @@ struct AchievementsView: View {
                             }
                         }
                     }
-                    .clipShape(.rect(cornerRadius: 22, style: .continuous))
+                    .clipShape(.rect(cornerRadius: Radius.card, style: .continuous))
                 }
                 .padding(.horizontal)
-                .padding(.bottom, 32)
+                .padding(.bottom, Space.xxl)
             } else if let error {
                 LoadFailed(error: error, retry: load)
             } else {
@@ -71,10 +71,9 @@ struct AchievementsView: View {
 
     private func heading(_ text: String) -> some View {
         Text(text)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 4)
-            .padding(.top, 24).padding(.bottom, 8)
+            .listHeader()
+            .padding(.horizontal, Space.l)
+            .padding(.top, Space.xl).padding(.bottom, Space.s)
             .accessibilityAddTraits(.isHeader)
     }
 
@@ -83,7 +82,7 @@ struct AchievementsView: View {
         let struck = tracks.flatMap(\.marks).filter(\.isUnlocked)
         let earned = struck.reduce(0) { $0 + $1.points }
         let best = Tier.allCases.last { t in struck.contains { $0.tier == t.rawValue } } ?? .ore
-        return VStack(alignment: .leading, spacing: 14) {
+        return VStack(alignment: .leading, spacing: Space.l) {
             (Text("\(payload.unlockedCount) of \(payload.totalCount)").foregroundStyle(Color(.label)).fontWeight(.semibold)
                 + Text(" earned · ").foregroundStyle(.secondary)
                 + Text("\(earned.formatted()) XP").foregroundStyle(Color(.label)).fontWeight(.semibold)
@@ -91,10 +90,10 @@ struct AchievementsView: View {
                 .font(.subheadline)
             // Eight tiers in two rows of four: a single row would shrink the
             // names past reading.
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0, alignment: .top), count: 4), spacing: 16) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0, alignment: .top), count: 4), spacing: Space.l) {
                 ForEach(Tier.allCases, id: \.self) { tier in
                     let count = struck.filter { $0.tier == tier.rawValue }.count
-                    VStack(spacing: 6) {
+                    VStack(spacing: Space.s) {
                         ForgeToken(tier: tier, state: count > 0 ? .struck : .blank, size: min(tallyCoin, 52))
                         Text("\(count)")
                             .font(.figure(.title3, weight: .bold))
@@ -111,8 +110,8 @@ struct AchievementsView: View {
                 }
             }
         }
-        .padding(.top, 8)
-        .padding(.bottom, 4)
+        .padding(.top, Space.s)
+        .padding(.bottom, Space.xs)
         // The forge's light on the tray, coloured by your best tier.
         .background {
             // Elliptical, reaching clear before its own edges, so it has no box.
@@ -191,7 +190,7 @@ private struct ClosestRow: View {
 
     var body: some View {
         let tier = achievement.tierValue
-        HStack(spacing: 14) {
+        HStack(spacing: Space.l) {
             ForgeToken(tier: tier, state: .next(achievement.fraction), size: min(coin, 60))
             VStack(alignment: .leading, spacing: 2) {
                 Text(achievement.name).font(.body.weight(.semibold))
@@ -206,7 +205,7 @@ private struct ClosestRow: View {
                 .foregroundStyle(LinearGradient(colors: [tier.color.mix(with: .white, by: 0.55), tier.color],
                                                 startPoint: .top, endPoint: .bottom))
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
+        .padding(.horizontal, Space.l).padding(.vertical, Space.m)
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(achievement.name), \(tier.name), \(track.name)")
@@ -220,13 +219,13 @@ private struct TrackRow: View {
     @ScaledMetric(relativeTo: .body) private var coin: CGFloat = 32
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Space.m) {
             HStack(alignment: .firstTextBaseline) {
                 Text(track.name).font(.headline)
                 Spacer()
                 Text("\(track.struck) of \(track.marks.count)")
                     .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                RowChevron()
             }
             // Up to eight tokens: smaller and closer past six, so the row and its
             // percentage still fit.
@@ -254,7 +253,7 @@ private struct TrackRow: View {
                     .foregroundStyle(track.marks.last?.tierValue.ink ?? Color(.label))
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 14)
+        .padding(.horizontal, Space.l).padding(.vertical, Space.l)
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(track.name)
@@ -276,15 +275,15 @@ private struct TrackDetail: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 12) {
+            VStack(spacing: Space.m) {
                 hero
                 ForEach(track.marks) { mark in
                     let tier = mark.tierValue
                     let isNext = mark.id == track.next?.id
                     Card {
-                        HStack(alignment: .top, spacing: 16) {
+                        HStack(alignment: .top, spacing: Space.l) {
                             ForgeToken(tier: tier, state: mark.isUnlocked ? .struck : isNext ? .next(mark.fraction) : .blank, size: min(detailCoin, 72))
-                            VStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: Space.xs) {
                                 HStack(alignment: .firstTextBaseline) {
                                     Text(mark.name).font(.headline)
                                     Spacer()
@@ -306,7 +305,7 @@ private struct TrackDetail: View {
                                     }
                                 }
                                 .font(.footnote.weight(.medium))
-                                .padding(.top, 4)
+                                .padding(.top, Space.xs)
                             }
                         }
                     }
@@ -327,7 +326,7 @@ private struct TrackDetail: View {
         let focus = track.next ?? track.marks.last
         if let focus, let i = track.marks.firstIndex(of: focus) {
             HeroCoin(tier: focus.tierValue, state: focus.isUnlocked ? .struck : .next(focus.fraction))
-                .padding(.vertical, 20)
+                .padding(.vertical, Space.xl)
                 .frame(maxWidth: .infinity)
                 .background {
                     EllipticalGradient(colors: [focus.tierValue.color.opacity(0.4), focus.tierValue.color.opacity(0.08), .clear],
@@ -341,7 +340,7 @@ private struct TrackDetail: View {
                     .foregroundStyle(LinearGradient(colors: [focus.tierValue.color.mix(with: .white, by: 0.6), focus.tierValue.color],
                                                     startPoint: .top, endPoint: .bottom))
             }
-            .padding(.bottom, 12)
+            .padding(.bottom, Space.m)
             .accessibilityElement(children: .combine)
         }
     }

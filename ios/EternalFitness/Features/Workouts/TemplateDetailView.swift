@@ -31,7 +31,7 @@ struct TemplateDetailView: View {
             // A header, not a clear row, so the card's rounded clip can't shave text.
             Section {
             } header: {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: Space.m) {
                     if let d = t.description, !d.isEmpty { Text(d).foregroundStyle(.secondary) }
                     HStack {
                         Figure(value: "\(t.exerciseCount)", label: t.exerciseCount == 1 ? "exercise" : "exercises")
@@ -46,7 +46,7 @@ struct TemplateDetailView: View {
                 .textCase(nil)
                 .font(.body)
                 .foregroundStyle(Color(.label))
-                .padding(.bottom, 4)
+                .padding(.bottom, Space.xs)
             }
 
             ForEach(t.exercises) { ex in
@@ -56,7 +56,7 @@ struct TemplateDetailView: View {
                             Text("Set \(i + 1)").foregroundStyle(.secondary)
                             if set.type != "standard" && set.type != "working" {
                                 Text(set.type.capitalized).font(.caption.weight(.semibold))
-                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .padding(.horizontal, Space.s).padding(.vertical, 2)
                                     .background(.quaternary, in: .capsule)
                             }
                             Spacer()
@@ -67,7 +67,7 @@ struct TemplateDetailView: View {
                 } header: {
                     NavigationLink(value: ExerciseRoute(key: ex.exerciseKey)) {
                         HStack {
-                            Text(ex.name).font(.headline).foregroundStyle(.primary).textCase(nil)
+                            Text(ex.name).listHeader()
                             Spacer()
                             Image(systemName: "chart.line.uptrend.xyaxis").font(.caption)
                         }
@@ -90,9 +90,7 @@ struct TemplateDetailView: View {
                 } label: {
                     Text(starting ? "Starting…" : "Start workout").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glassProminent)
-                .foregroundStyle(model.accent.onAccent)
-                .controlSize(.large)
+                .primaryAction()
                 .disabled(starting)
                 .padding()
             }
@@ -152,9 +150,7 @@ struct TemplateDetailView: View {
 
     private func delete(_ t: WorkoutTemplate) async {
         dismiss()
-        model.templates.removeAll { $0.id == t.id }
-        try? await model.api.sendIgnoringResult("DELETE", "api/template/\(t.id)")
-        await model.loadTemplates()
+        await model.deleteTemplate(t)
     }
 
     private func loadLastTime() async {

@@ -14,6 +14,12 @@ const TOKEN_PATTERN = /^eft_[A-Za-z0-9_-]{43}$/;
 /** lastUsedAt is for the devices list, not auditing: once an hour is plenty. */
 const TOUCH_INTERVAL_MS = 60 * 60 * 1000;
 
+/**
+ * A phone that hasn't called in this long is signed out. Any use renews it, so
+ * only a lost, sold or forgotten one gets here.
+ */
+export const IDLE_LIMIT_MS = 180 * 24 * 60 * 60 * 1000;
+
 export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
@@ -44,10 +50,16 @@ export interface DeviceIdentity { userId: string; deviceId: string }
 export async function deviceFromToken(token: string): Promise<DeviceIdentity | null> {
   if (!looksLikeDeviceToken(token)) return null;
   const [row] = await db
-    .select({ id: deviceTokens.id, userId: deviceTokens.userId, lastUsedAt: deviceTokens.lastUsedAt })
+    .select({ id: deviceTokens.id, userId: deviceTokens.userId, lastUsedAt: deviceTokens.lastUsedAt, createdAt: deviceTokens.createdAt })
     .from(deviceTokens)
     .where(eq(deviceTokens.tokenHash, hashToken(token)));
   if (!row) return null;
+
+  if (Date.now() - (row.lastUsedAt ?? row.createdAt).getTime() > IDLE_LIMIT_MS) {
+    // Takes its notification registration with it.
+    await db.delete(deviceTokens).where(eq(deviceTokens.id, row.id));
+    return null;
+  }
 
   if (!row.lastUsedAt || Date.now() - row.lastUsedAt.getTime() > TOUCH_INTERVAL_MS) {
     // Best effort; a failed touch must not fail the request.

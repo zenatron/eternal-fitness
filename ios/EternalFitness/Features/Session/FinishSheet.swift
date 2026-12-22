@@ -16,7 +16,7 @@ struct FinishSheet: View {
         let workout = model.workout
         let t = workout.totals
         NavigationStack {
-            Form {
+            CardForm {
                 Section {
                     HStack {
                         Figure(value: Format.clock(seconds: Int(workout.elapsed())), label: "time")
@@ -57,9 +57,7 @@ struct FinishSheet: View {
                     }
                 }
             }
-            .scrollContentBackground(.hidden)
             .listSectionSpacing(.compact)
-            .background(Theme.background)
             .navigationTitle("Finish workout")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -71,9 +69,7 @@ struct FinishSheet: View {
                 } label: {
                     Text(finishing ? "Saving…" : queued ? "Done" : "Finish and save").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glassProminent)
-                .foregroundStyle(model.accent.onAccent)
-                .controlSize(.large)
+                .primaryAction()
                 .disabled(finishing || (t.done == 0 && !queued))
                 .padding()
             }
@@ -133,6 +129,17 @@ struct FinishSheet: View {
                                  lastTime: last, lookup: { model.exercise($0) })
     }
 
+    private func save(_ template: TemplateDraft.Payload) async {
+        let model = model
+        do {
+            try await model.api.sendIgnoringResult("POST", "api/template/create", body: template)
+            await model.loadTemplates()
+        } catch {
+            // The workout itself is safe; only its copy as a plan is missing.
+            model.notices.problem("“\(template.name)” wasn't saved to Workouts.", error) { Task { await save(template) } }
+        }
+    }
+
     private func finish() async {
         if queued { dismiss(); onFinished(); return }
         finishing = true
@@ -145,8 +152,7 @@ struct FinishSheet: View {
         model.pointsBefore = model.profile?.points
         let result = await model.workout.finish(notes: notes)
         if let template, !template.exercises.isEmpty {
-            try? await model.api.sendIgnoringResult("POST", "api/template/create", body: template)
-            await model.loadTemplates()
+            await save(template)
         }
         finishing = false
         if result == nil {

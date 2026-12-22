@@ -4,7 +4,7 @@ import { db } from '@/lib/db';
 import { workoutTemplates, workoutSessions } from '@/lib/db/schema';
 import { eq, and, isNull } from 'drizzle-orm';
 import { z } from 'zod';
-import { exercises as staticExercisesData } from '@/lib/exercises';
+import { exerciseLookupFor } from '@/lib/userExerciseLookup';
 import {
   createWorkoutTemplate,
   validateWorkoutTemplate,
@@ -47,19 +47,6 @@ const updateTemplateSchema = z.object({
   tags: z.array(z.string().max(50)).max(20).optional(),
   exercises: z.array(updateExerciseSchema).min(1, { message: 'Template must have at least one exercise' }),
 });
-
-function getExerciseData(exerciseKey: string) {
-  const staticData = staticExercisesData[exerciseKey as keyof typeof staticExercisesData];
-  if (staticData) {
-    return {
-      name: staticData.name,
-      muscles: staticData.muscles,
-      equipment: staticData.equipment,
-      perSide: staticData.perSide,
-    };
-  }
-  return { name: exerciseKey, muscles: [], equipment: [] };
-}
 
 export async function GET(
   request: Request,
@@ -105,8 +92,9 @@ export async function PUT(
 
     const validatedData = validationResult.data;
 
+    const lookup = await exerciseLookupFor(userId);
     const exercisesWithStaticData = validatedData.exercises.map((ex) => {
-      const exerciseData = getExerciseData(ex.exerciseKey);
+      const exerciseData = lookup(ex.exerciseKey) ?? { name: ex.exerciseKey, muscles: [], equipment: [], perSide: undefined };
       return {
         exerciseKey: ex.exerciseKey,
         name: exerciseData.name,

@@ -13,8 +13,8 @@ struct SignInView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
-                    VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: Space.xl) {
+                    VStack(alignment: .leading, spacing: Space.m) {
                         Image(systemName: "flame.fill")
                             .font(.system(size: 44, weight: .bold))
                             .foregroundStyle(model.accent.color)
@@ -38,7 +38,7 @@ struct SignInView: View {
                             .foregroundStyle(Theme.danger)
                     }
                 }
-                .padding(24)
+                .padding(Space.xl)
                 .frame(maxWidth: 520)
                 .frame(maxWidth: .infinity)
             }
@@ -50,7 +50,7 @@ struct SignInView: View {
     }
 
     private var serverStep: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Space.m) {
             Text("Server address")
                 .font(.headline)
             TextField("fitness.example.com", text: $address)
@@ -61,8 +61,8 @@ struct SignInView: View {
                 .submitLabel(.continue)
                 .focused($fieldFocused)
                 .onSubmit { Task { await connect() } }
-                .padding(14)
-                .background(Theme.card, in: .rect(cornerRadius: 14, style: .continuous))
+                .padding(Space.l)
+                .background(Theme.card, in: .rect(cornerRadius: Radius.control, style: .continuous))
             Text("The address you open Eternal Fitness at in a browser. If someone sent you an invite link or code, open it and this fills in.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -72,22 +72,20 @@ struct SignInView: View {
                 Text(checking ? "Checking…" : "Continue")
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.glassProminent)
-            .foregroundStyle(model.accent.onAccent)
-            .controlSize(.large)
+            .primaryAction()
             .disabled(address.isEmpty || checking)
         }
         .onAppear { fieldFocused = true }
     }
 
     private func signInStep(_ server: URL) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Space.m) {
             LabeledContent("Server") {
                 Text(server.port.map { "\(server.host() ?? ""):\($0)" } ?? server.host() ?? server.absoluteString)
                     .foregroundStyle(.primary)
             }
-            .padding(14)
-            .background(Theme.card, in: .rect(cornerRadius: 14, style: .continuous))
+            .padding(Space.l)
+            .background(Theme.card, in: .rect(cornerRadius: Radius.control, style: .continuous))
 
             Button {
                 Task { await signIn() }
@@ -95,9 +93,7 @@ struct SignInView: View {
                 Text(checking ? "Signing in…" : "Sign in")
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.glassProminent)
-            .foregroundStyle(model.accent.onAccent)
-            .controlSize(.large)
+            .primaryAction()
             .disabled(checking)
 
             Button("Use a different server") {

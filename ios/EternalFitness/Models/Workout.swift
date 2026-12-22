@@ -258,6 +258,8 @@ nonisolated struct SessionDetail: Decodable, Hashable, Identifiable, Sendable {
     var maxHeartRate: Double?
     /// The linked workout's distance, climb, cadence and power, for cardio.
     var healthMetrics: HealthLinker.MetricsPayload?
+    /// Cheers from the crew; nil on older servers.
+    var reactions: [Reaction]?
 
     var title: String { workoutTemplate?.name ?? snapshotName ?? performanceData?.templateSnapshot?.metadata.name ?? "Quick workout" }
 

@@ -17,7 +17,7 @@ struct RecapSections: View {
     private var accent: Color { model.accent.color }
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: Space.l) {
             if recap.marks.count > 1 { strip }
             if !recap.lifts.isEmpty { versusLastTime }
             let next = recap.lifts.compactMap { lift in lift.nextTime.map { (lift, $0) } }
@@ -37,7 +37,7 @@ struct RecapSections: View {
         })
         let groups = order.map { key in (key: key, count: recap.marks.filter { $0.liftKey == key }.count) }
         return Card {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: Space.s) {
                 Text("Every set, in order").font(.headline)
                 HStack(alignment: .bottom, spacing: 3) {
                     ForEach(Array(recap.marks.enumerated()), id: \.offset) { i, mark in
@@ -88,11 +88,11 @@ struct RecapSections: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                .padding(.horizontal, 16).padding(.top, 14)
+                .padding(.horizontal, Space.l).padding(.top, Space.l)
 
                 if let previous, let totals = model.lastSessionTotals {
                     totalsRow(previous, totals: totals, up: up, compared: compared)
-                        .padding(.horizontal, 16).padding(.top, 12)
+                        .padding(.horizontal, Space.l).padding(.top, Space.m)
                 }
 
                 HStack(alignment: .firstTextBaseline) {
@@ -100,10 +100,10 @@ struct RecapSections: View {
                     Spacer()
                     Text("best set · trend · change").font(.caption).foregroundStyle(.secondary)
                 }
-                .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 2)
+                .padding(.horizontal, Space.l).padding(.top, Space.l).padding(.bottom, 2)
                 .accessibilityHidden(true)
                 ForEach(Array(recap.lifts.enumerated()), id: \.element.id) { i, lift in
-                    if i > 0 { Divider().padding(.leading, 16) }
+                    if i > 0 { Divider().padding(.leading, Space.l) }
                     liftRow(lift)
                 }
             }
@@ -132,10 +132,10 @@ struct RecapSections: View {
     private func liftRow(_ lift: SessionRecap.Lift) -> some View {
         let best = records.contains(lift.name)
         let series = points(for: lift)
-        return HStack(spacing: 12) {
+        return HStack(spacing: Space.m) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(lift.name).font(.body.weight(.semibold)).lineLimit(1)
-                HStack(spacing: 6) {
+                HStack(spacing: Space.s) {
                     if let top = lift.top {
                         Text(Format.set(weight: top.weight, reps: top.reps, metric: metric)).monospacedDigit()
                     }
@@ -163,8 +163,8 @@ struct RecapSections: View {
             }
             ChangeLabel(change: lift.change).frame(width: 64, alignment: .trailing)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.horizontal, Space.l)
+        .padding(.vertical, Space.m)
         .accessibilityElement(children: .combine)
     }
 
@@ -193,19 +193,19 @@ struct RecapSections: View {
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 6)
+                .padding(.horizontal, Space.l).padding(.top, Space.l).padding(.bottom, Space.s)
                 ForEach(Array(items.enumerated()), id: \.element.0.id) { i, item in
                     let (lift, next) = item
                     let delta = next.weight - (lift.workingWeight ?? next.weight)
-                    if i > 0 { Divider().padding(.leading, 16) }
-                    HStack(alignment: .top, spacing: 12) {
+                    if i > 0 { Divider().padding(.leading, Space.l) }
+                    HStack(alignment: .top, spacing: Space.m) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(lift.name).font(.body.weight(.semibold)).lineLimit(1)
                             Text(next.reason).font(.caption).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 8)
-                        VStack(alignment: .trailing, spacing: 1) {
+                        VStack(alignment: .trailing, spacing: 2) {
                             Text("\(next.reps) × \(Format.number(next.weight, maxFraction: 2))")
                                 .font(.figure(.title3, weight: .semibold))
                                 .monospacedDigit()
@@ -219,15 +219,15 @@ struct RecapSections: View {
                         }
                         .fixedSize()
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, Space.l)
+                    .padding(.vertical, Space.m)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("\(lift.name): \(Format.number(next.weight, maxFraction: 2)) \(Format.unit(metric)) for \(next.reps) reps"
                                         + (delta > 0 ? ", \(Format.number(delta, maxFraction: 2)) more than today. " : ", same weight. ") + next.reason)
                 }
                 Text("A suggestion only. Your saved workout keeps its numbers.")
                     .font(.caption).foregroundStyle(.secondary)
-                    .padding(.horizontal, 16).padding(.top, 4).padding(.bottom, 14)
+                    .padding(.horizontal, Space.l).padding(.top, Space.xs).padding(.bottom, Space.l)
             }
         }
     }

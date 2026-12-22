@@ -153,7 +153,7 @@ struct ExercisePicker: View {
     // MARK: Filters
 
     private var filters: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: Space.m) {
             Picker("Kind", selection: $kind) {
                 Text("Strength").tag(Kind.strength)
                 Text("Cardio").tag(Kind.cardio)
@@ -164,11 +164,11 @@ struct ExercisePicker: View {
             if kind != .cardio && bodyShown && trimmed.isEmpty {
                 MuscleMap(selection: $muscles)
                     .frame(height: 210)
-                    .padding(.vertical, 4)
+                    .padding(.vertical, Space.xs)
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
             }
 
-            Wrap(spacing: 8) {
+            Wrap(spacing: Space.s) {
                 if kind != .cardio && trimmed.isEmpty {
                     FilterChip(title: bodyShown ? "Hide body" : "Body", symbol: "figure.stand", on: false) {
                         withAnimation(.snappy) { bodyShown.toggle() }
@@ -193,7 +193,7 @@ struct ExercisePicker: View {
                 }
             }
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, Space.l)
     }
 
     @ViewBuilder
@@ -215,14 +215,14 @@ struct ExercisePicker: View {
 
     private func row(_ ex: LibraryExercise) -> some View {
         let favorite = model.gyms.isFavorite(ex.key)
-        return HStack(spacing: 12) {
+        return HStack(spacing: Space.m) {
             Button {
                 onPick(ex)
                 dismiss()
             } label: {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(ex.name).foregroundStyle(.primary)
-                    HStack(spacing: 6) {
+                    HStack(spacing: Space.s) {
                         if ExerciseTraits.level(ex) == .beginner && !ex.isCardio {
                             Text("Easy to learn").foregroundStyle(Theme.success)
                             Text("·").foregroundStyle(.tertiary)
@@ -271,14 +271,14 @@ struct FilterChip: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: Space.xs) {
                 if !trailingSymbol { Image(systemName: symbol).font(.caption.weight(.semibold)) }
                 Text(title).font(.subheadline.weight(.medium))
                 if trailingSymbol { Image(systemName: symbol).font(.caption2.weight(.bold)) }
             }
             .lineLimit(1)
             .fixedSize()
-            .padding(.horizontal, 12)
+            .padding(.horizontal, Space.m)
             .frame(minHeight: 36)
             .foregroundStyle(on ? AnyShapeStyle(.tint) : AnyShapeStyle(Color(.label)))
             .background(on ? AnyShapeStyle(.tint.opacity(0.16)) : AnyShapeStyle(Theme.card), in: .capsule)

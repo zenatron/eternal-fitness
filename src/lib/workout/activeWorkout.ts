@@ -79,6 +79,14 @@ export async function putActiveWorkout(
     .onConflictDoUpdate({ target: activeWorkouts.userId, set: { templateId, data, startedAt, version } });
 }
 
-export async function clearActiveWorkout(client: DbClient, userId: string): Promise<void> {
-  await client.delete(activeWorkouts).where(eq(activeWorkouts.userId, userId));
+/** Given `startedAt`, clears only the workout that began then. */
+export async function clearActiveWorkout(client: DbClient, userId: string, startedAt?: Date): Promise<void> {
+  await client
+    .delete(activeWorkouts)
+    .where(and(eq(activeWorkouts.userId, userId), startedAt ? eq(activeWorkouts.startedAt, startedAt) : undefined));
+}
+
+/** Whether two starts are the same workout's: clients may round to a second. */
+export function isSameStart(a: Date, b: Date): boolean {
+  return Math.abs(a.getTime() - b.getTime()) <= 1000;
 }

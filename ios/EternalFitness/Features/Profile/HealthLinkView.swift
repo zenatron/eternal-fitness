@@ -33,10 +33,10 @@ struct HealthLinkView: View {
     }
 
     var body: some View {
-        List {
+        CardList {
             switch phase {
             case .scanning(let note):
-                Section { HStack(spacing: 12) { ProgressView(); Text(note).foregroundStyle(.secondary) } }
+                Section { HStack(spacing: Space.m) { ProgressView(); Text(note).foregroundStyle(.secondary) } }
             case .failed(let message):
                 Section { Text(message).foregroundStyle(.secondary) }
             case .done(let outcome):
@@ -89,7 +89,7 @@ struct HealthLinkView: View {
                 Button {
                     if excluded.contains(m.id) { excluded.remove(m.id) } else { excluded.insert(m.id) }
                 } label: {
-                    HStack(spacing: 12) {
+                    HStack(spacing: Space.m) {
                         Image(systemName: excluded.contains(m.id) ? "circle" : "checkmark.circle.fill")
                             .font(.title3)
                             .foregroundStyle(excluded.contains(m.id) ? AnyShapeStyle(.tertiary) : AnyShapeStyle(model.accent.color))
@@ -125,8 +125,7 @@ struct HealthLinkView: View {
             }
             .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.glassProminent)
-        .controlSize(.large)
+        .primaryAction()
         .padding()
     }
 

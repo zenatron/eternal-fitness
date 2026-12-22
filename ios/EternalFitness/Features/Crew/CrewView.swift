@@ -49,9 +49,9 @@ struct CrewView: View {
                             Row(standing: me, weekly: weekly, highlight: false)
                         }
                         .buttonStyle(.plain)
-                        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22, style: .continuous))
+                        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Radius.card, style: .continuous))
                         .padding(.horizontal)
-                        .padding(.bottom, 6)
+                        .padding(.bottom, Space.s)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                         .accessibilityHint("Scrolls back to your place")
                     }
@@ -71,8 +71,8 @@ struct CrewView: View {
         let top = Double(max(on.first?.score ?? 0, 1))
         return VStack(alignment: .leading, spacing: 0) {
             Standing.headline(rows, weekly: weekly)
-                .padding(.top, 4)
-                .padding(.bottom, 22)
+                .padding(.top, Space.xs)
+                .padding(.bottom, Space.xl)
 
             if !on.isEmpty {
                 Board {
@@ -82,7 +82,8 @@ struct CrewView: View {
                             share: spread ? Double(s.score) / top : 0,
                             // No hairline against your washed row.
                             divider: next != nil && !s.entry.isCurrentUser && !(next?.entry.isCurrentUser ?? false),
-                            behind: i > 0 ? (Standing.firstName(on[i - 1].entry), on[i - 1].score - s.score) : nil)
+                            behind: i > 0 ? (Standing.firstName(on[i - 1].entry), on[i - 1].score - s.score) : nil,
+                            cheer: { kind in Task { await cheer(s.entry, kind) } })
                             .id(s.id)
                             .onGeometryChange(for: Bool.self) { geo in
                                 geo.frame(in: .scrollView).maxY < 60
@@ -98,8 +99,8 @@ struct CrewView: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .padding(.top, on.isEmpty ? 0 : 28)
-                    .padding(.bottom, 8)
-                    .padding(.leading, 16)
+                    .padding(.bottom, Space.s)
+                    .padding(.leading, Space.l)
                 Board {
                     ForEach(Array(off.enumerated()), id: \.element.id) { i, s in
                         let next = i + 1 < off.count ? off[i + 1] : nil
@@ -111,11 +112,33 @@ struct CrewView: View {
 
             Text(weekly ? "XP earned in the last seven days." : "XP from every finished workout.")
                 .font(.footnote).foregroundStyle(.secondary)
-                .padding(.top, 14)
-                .padding(.leading, 16)
+                .padding(.top, Space.l)
+                .padding(.leading, Space.l)
         }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 32)
+        .padding(.horizontal, Space.l)
+        .padding(.bottom, Space.xxl)
+    }
+
+    /// Shows at once; put back, with a word about it, if the server refuses.
+    private func cheer(_ entry: Leaderboard.Entry, _ kind: Reaction.Kind?) async {
+        guard let me = model.profile, let workout = entry.latest,
+              let i = board?.leaderboard.firstIndex(where: { $0.id == entry.id }) else { return }
+        let before = workout.reactions
+        var after = before.filter { $0.userId != me.id }
+        if let kind { after.append(Reaction(userId: me.id, name: me.name ?? "You", kind: kind)) }
+        withAnimation(.snappy) { board?.leaderboard[i].latest?.reactions = after }
+        Haptics.tick()
+        guard sample == nil else { return }
+        let path = "api/session/\(workout.sessionId)/reaction"
+        do {
+            if let kind { try await model.api.sendIgnoringResult("PUT", path, body: ["kind": kind.rawValue]) }
+            else { try await model.api.sendIgnoringResult("DELETE", path) }
+        } catch {
+            if let i = board?.leaderboard.firstIndex(where: { $0.id == entry.id }), board?.leaderboard[i].latest?.sessionId == workout.sessionId {
+                withAnimation(.snappy) { board?.leaderboard[i].latest?.reactions = before }
+            }
+            model.notices.problem("Your cheer for \(Standing.firstName(entry)) wasn't \(kind == nil ? "taken back" : "sent").", error)
+        }
     }
 
     private func load() async {
@@ -165,7 +188,7 @@ private struct Standing: Identifiable {
     /// Where you stand, in one sentence and a line under it.
     static func headline(_ rows: [Standing], weekly: Bool) -> some View {
         let line = sentence(rows, weekly: weekly)
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: Space.s) {
             Text(line.title).font(.title.weight(.bold))
                 .fixedSize(horizontal: false, vertical: true)
             if let sub = line.detail {
@@ -225,7 +248,7 @@ private struct Board<Content: View>: View {
     var body: some View {
         VStack(spacing: 0) { content }
             .background(Theme.card)
-            .clipShape(.rect(cornerRadius: 22, style: .continuous))
+            .clipShape(.rect(cornerRadius: Radius.card, style: .continuous))
     }
 }
 
@@ -242,7 +265,11 @@ private struct Row: View {
     var divider = false
     /// Who's directly above and by how much, for VoiceOver.
     var behind: (name: String, xp: Int)? = nil
+    /// Cheers this person's latest workout, or takes the cheer back with nil.
+    /// Without it the row only shows standings.
+    var cheer: ((Reaction.Kind?) -> Void)? = nil
 
+    @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
     @ScaledMetric(relativeTo: .body) private var scaledFace: CGFloat = 40
     /// The face grows with text but stops early, leaving the width to names.
@@ -255,9 +282,26 @@ private struct Row: View {
     private var ranked: Bool { standing.rank != nil }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            standingRow
+            if let cheer, let latest = entry.latest { cheers(latest, cheer).padding(.leading, place + Space.m) }
+        }
+        .padding(.horizontal, Space.l)
+        .padding(.vertical, Space.m)
+        .background(me && highlight ? AnyShapeStyle(.tint.opacity(0.13)) : AnyShapeStyle(.clear))
+        .overlay(alignment: .bottom) {
+            if divider {
+                Rectangle().fill(Theme.hairline).frame(height: 1 / 3)
+                    .padding(.leading, 16 + place + 12 + face * 1.18 + 12)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var standingRow: some View {
         // At the largest text sizes the XP moves under the name, so names aren't cut short.
         let stacked = typeSize.isAccessibilitySize
-        HStack(spacing: 12) {
+        HStack(spacing: Space.m) {
             Text(standing.rank.map { $0.formatted() } ?? "")
                 .font(.figure(.title3, weight: .bold))
                 .monospacedDigit()
@@ -266,7 +310,7 @@ private struct Row: View {
 
             Face(entry: entry, size: face, washed: me && highlight)
 
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: Space.s) {
                 Text(me ? "You" : (entry.name ?? "Someone"))
                     .font(.headline)
                     .lineLimit(stacked ? 3 : 1)
@@ -279,21 +323,61 @@ private struct Row: View {
                 score(alignment: .trailing).frame(minWidth: scoreWidth, alignment: .trailing)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(me && highlight ? AnyShapeStyle(.tint.opacity(0.13)) : AnyShapeStyle(.clear))
-        .overlay(alignment: .bottom) {
-            if divider {
-                Rectangle().fill(Theme.hairline).frame(height: 1 / 3)
-                    .padding(.leading, 16 + place + 12 + face * 1.18 + 12)
-            }
-        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
     }
 
+    /// When they last trained and who cheered it; for anyone but you, the
+    /// button to cheer too.
+    @ViewBuilder
+    private func cheers(_ latest: Leaderboard.Latest, _ cheer: @escaping (Reaction.Kind?) -> Void) -> some View {
+        let mine = latest.reactions.first { $0.userId == model.profile?.id }?.kind
+        if !me || !latest.reactions.isEmpty {
+            HStack(spacing: Space.s) {
+                Group {
+                    if latest.reactions.isEmpty {
+                        Text("Trained \(Format.relative(latest.at).lowercased())")
+                    } else if me {
+                        Text("\(Reaction.names(latest.reactions)) cheered your last workout")
+                    } else {
+                        Text("Cheered by \(names(latest.reactions))")
+                    }
+                }
+                .font(.footnote).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if !me {
+                    Menu {
+                        ForEach(Reaction.Kind.allCases) { kind in
+                            Button { cheer(kind) } label: { Label(kind.label, systemImage: kind.symbol) }
+                        }
+                        if mine != nil {
+                            Divider()
+                            Button("Take back", systemImage: "arrow.uturn.backward", role: .destructive) { cheer(nil) }
+                        }
+                    } label: {
+                        Label(mine?.label ?? "Cheer", systemImage: mine?.symbol ?? "hands.clap")
+                            .font(.subheadline.weight(.semibold))
+                            .contentTransition(.symbolEffect(.replace))
+                            .frame(minHeight: 44)
+                            .contentShape(.rect)
+                    }
+                    .accessibilityLabel(mine.map { "You cheered: \($0.label)" } ?? "Cheer \(entry.name ?? "their") workout")
+                }
+            }
+            .padding(.top, me ? Space.s : 0)
+        }
+    }
+
+    /// You first, as "you".
+    private func names(_ reactions: [Reaction]) -> String {
+        let id = model.profile?.id
+        guard let mine = reactions.first(where: { $0.userId == id }) else { return Reaction.names(reactions) }
+        return Reaction.names([Reaction(userId: mine.userId, name: "you", kind: mine.kind)] + reactions.filter { $0.userId != id })
+    }
+
     private func score(alignment: HorizontalAlignment) -> some View {
-        VStack(alignment: alignment, spacing: 1) {
+        VStack(alignment: alignment, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 Text(standing.score.formatted())
                     .font(.figure(.title3, weight: .bold))
@@ -334,7 +418,7 @@ private struct Face: View {
 
     var body: some View {
         let mount = size * 0.56
-        Initials(name: entry.name ?? "", size: size, scale: 0.34)
+        Avatar(url: entry.avatarUrl, name: entry.name ?? "", size: size, scale: 0.34)
             .overlay(alignment: .bottomTrailing) {
                 ZStack {
                     Circle().fill(Theme.card)

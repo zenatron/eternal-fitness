@@ -79,18 +79,18 @@ struct FinishedSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 16) {
+                VStack(spacing: Space.l) {
                     if duplicate {
                         Text("This workout was already saved.").font(.title3.weight(.semibold))
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.top, 24)
+                            .padding(.top, Space.xl)
                     } else {
                         forge
                     }
                     if settled || duplicate { details.transition(.opacity.combined(with: .move(edge: .bottom))) }
                 }
                 .padding(.horizontal)
-                .padding(.bottom, 24)
+                .padding(.bottom, Space.xl)
             }
             #if DEBUG
             .defaultScrollAnchor(PreviewHarness.scrollAnchor)
@@ -142,9 +142,9 @@ struct FinishedSheet: View {
                     .overlay { Sparks(start: sparksAt).padding(-160) }
                     .zIndex(1)
                 Anvil().frame(width: 330, height: 30)
-                tally.padding(.top, 18)
+                tally.padding(.top, Space.l)
             }
-            .padding(.bottom, 8)
+            .padding(.bottom, Space.s)
             // The flash comes off the metal, so it is brightest there and has no edge.
             RadialGradient(colors: [.white.opacity(flash), .white.opacity(flash * 0.35), .clear],
                            center: UnitPoint(x: 0.5, y: 0.55), startRadius: 0, endRadius: 200)
@@ -165,8 +165,8 @@ struct FinishedSheet: View {
 
     /// A notch for each set, lit as its blow lands.
     private var tally: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 4) {
+        HStack(spacing: Space.m) {
+            HStack(spacing: Space.xs) {
                 ForEach(0..<blows, id: \.self) { i in
                     Capsule()
                         .fill(i < strikes ? AnyShapeStyle(Heat.color(0.35 + 0.65 * Double(i + 1) / Double(blows))) : AnyShapeStyle(.white.opacity(0.12)))
@@ -204,7 +204,7 @@ struct FinishedSheet: View {
                     Figure(value: Format.volumeFigure(totals.volume), label: Format.unit(model.useMetric) + " lifted")
                 }
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, Space.xs)
         }
         if let watch = model.workout.lastWatchWorkout, watch.activeCalories != nil || watch.avgHeartRate != nil {
             HStack {
@@ -212,7 +212,7 @@ struct FinishedSheet: View {
                 if let avg = watch.avgHeartRate { Figure(value: "\(Int(avg.rounded()))", label: "avg bpm") }
                 if let max = watch.maxHeartRate { Figure(value: "\(Int(max.rounded()))", label: "max bpm") }
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, Space.xs)
             .accessibilityElement(children: .combine)
             .accessibilityLabel("From Apple Watch")
         }
@@ -233,7 +233,7 @@ struct FinishedSheet: View {
                     Figure(value: CardioFormat.climb(gain, metric: metric), label: "climb")
                 }
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, Space.xs)
             .accessibilityElement(children: .combine)
             .accessibilityLabel("From Apple Watch: cardio")
         }
@@ -250,19 +250,19 @@ struct FinishedSheet: View {
         let level = Levels.level(for: points)
         let tier = MetalTier.of(level)
         let next = Levels.xp(forLevel: level + 1)
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
+        return VStack(alignment: .leading, spacing: Space.m) {
+            HStack(spacing: Space.m) {
                 MetalBadge(level: level, size: 48)
                     .id(level)
                     .transition(.scale(scale: 1.8).combined(with: .opacity))
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: Space.s) {
                         Text("Level \(level)").font(.figure(.title3))
                             .contentTransition(.numericText(value: Double(level)))
                         if leveledUp {
                             Text("LEVEL UP")
                                 .font(.caption2.weight(.heavy)).tracking(1)
-                                .padding(.horizontal, 7).padding(.vertical, 3)
+                                .padding(.horizontal, Space.s).padding(.vertical, 3)
                                 .background(tier.accent, in: .capsule)
                                 .foregroundStyle(tier.onAccent)
                                 .transition(.scale(scale: 0.4).combined(with: .opacity))
@@ -292,25 +292,25 @@ struct FinishedSheet: View {
             }
             .font(.caption.weight(.medium)).foregroundStyle(.secondary)
         }
-        .padding(14)
-        .background(Theme.card, in: .rect(cornerRadius: 18, style: .continuous))
+        .padding(Space.l)
+        .background(Theme.card, in: .rect(cornerRadius: Radius.card, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 
     private var records: some View {
         Card {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: Space.m) {
                 Text(prs.count == 1 ? "New record" : "\(prs.count) new records")
                     .font(.headline).foregroundStyle(Theme.award)
                 ForEach(prs, id: \.self) { pr in
-                    HStack(spacing: 12) {
+                    HStack(spacing: Space.m) {
                         // The same mark that was punched into the billet.
                         Image(systemName: Self.icon(pr.type))
                             .font(.subheadline.weight(.bold))
                             .foregroundStyle(Theme.award)
                             .frame(width: 34, height: 34)
                             .overlay(Circle().strokeBorder(Theme.award.opacity(0.6), lineWidth: 1.5))
-                        VStack(alignment: .leading, spacing: 1) {
+                        VStack(alignment: .leading, spacing: 2) {
                             Text(pr.exerciseName).font(.body.weight(.medium))
                             Text(Format.prType(pr.type)).font(.caption).foregroundStyle(.secondary)
                         }
@@ -326,12 +326,12 @@ struct FinishedSheet: View {
 
     private var achievements: some View {
         Card {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: Space.l) {
                 Label(unlocked.count == 1 ? "Achievement unlocked" : "\(unlocked.count) achievements unlocked", systemImage: "rosette")
                     .font(.headline).foregroundStyle(Theme.award)
                 ForEach(unlocked, id: \.self) { id in
                     if let a = definitions[id] {
-                        HStack(spacing: 14) {
+                        HStack(spacing: Space.l) {
                             StrikeToken(tier: a.tierValue, size: 48, delay: Double(unlocked.firstIndex(of: id) ?? 0) * 0.45)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("\(a.name) · \(a.tierValue.name)").font(.body.weight(.semibold))
@@ -350,7 +350,7 @@ struct FinishedSheet: View {
     /// The muscles worked, heating up from cold steel once the card is on screen.
     private var heatCard: some View {
         Card {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Space.m) {
                 Text("What you just heated up").font(.headline)
                 BodyHeatMap(recovery: model.lastSessionHeat.mapValues {
                     RegionRecovery(region: $0.region, freshness: 1 - (1 - $0.freshness) * warmth, hoursSinceTrained: $0.hoursSinceTrained)
@@ -501,7 +501,7 @@ private struct Billet: View, Animatable {
     private var stampInk: Color { Color.black.opacity(0.68).mix(with: .white.opacity(0.7), by: pale) }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
         let hot = Heat.color(heat)
         shape
             .fill(LinearGradient(colors: [Heat.color(min(1, heat + 0.12)), hot, Heat.color(max(0, heat - 0.2))],
@@ -510,11 +510,11 @@ private struct Billet: View, Animatable {
             // The lit top edge.
             .overlay(alignment: .top) {
                 Capsule().fill(.white.opacity(0.08 + 0.22 * heat)).frame(height: 2.5)
-                    .padding(.horizontal, 16).padding(.top, 4)
+                    .padding(.horizontal, Space.l).padding(.top, Space.xs)
             }
             .overlay {
                 if let xp {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
                         Text("+\(xp)").font(.system(size: 58, weight: .black).width(.compressed))
                             .contentTransition(.numericText(value: Double(xp)))
                         Text("XP").font(.system(size: 22, weight: .black).width(.compressed))
@@ -525,13 +525,13 @@ private struct Billet: View, Animatable {
                     // Pressed in, not printed on: a lit lower lip on each letter.
                     .shadow(color: .white.opacity(0.28 * (1 - pale)), radius: 0, x: 0, y: 1.2)
                     .lineLimit(1).minimumScaleFactor(0.5)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, Space.l)
                     .offset(y: marks.isEmpty ? 0 : -9)
                     .transition(.scale(scale: 1.7).combined(with: .opacity))
                 }
             }
             .overlay(alignment: .bottomTrailing) {
-                HStack(spacing: 5) {
+                HStack(spacing: Space.xs) {
                     ForEach(Array(marks.enumerated()), id: \.offset) { _, symbol in
                         Image(systemName: symbol)
                             .font(.system(size: 10, weight: .black))
@@ -542,7 +542,7 @@ private struct Billet: View, Animatable {
                             .transition(.scale(scale: 2.2).combined(with: .opacity))
                     }
                 }
-                .padding(9)
+                .padding(Space.s)
             }
             .shadow(color: hot.opacity(0.85 * heat), radius: 4 + 30 * heat)
             .scaleEffect(x: 1 + 0.05 * hit, y: 1 - 0.09 * hit, anchor: .bottom)
@@ -637,11 +637,11 @@ private struct RankUpCard: View {
     @State private var cast = false
 
     var body: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: Space.l) {
             MetalBadge(level: level, size: 92)
                 .scaleEffect(cast ? 1 : 1.6)
                 .brightness(cast ? 0 : 0.6)
-                .padding(.vertical, 6)
+                .padding(.vertical, Space.s)
             VStack(alignment: .leading, spacing: 3) {
                 Text("NEW RANK").font(.caption2.weight(.heavy)).tracking(1.4).foregroundStyle(tier.accent)
                 Text(tier.name).font(.figure(.largeTitle)).lineLimit(1).minimumScaleFactor(0.6)
@@ -651,18 +651,18 @@ private struct RankUpCard: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(16)
+        .padding(Space.l)
         .background {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
                 .fill(Theme.card)
                 .overlay(alignment: .leading) {
                     RadialGradient(colors: [tier.accent.opacity(0.35), .clear],
                                    center: UnitPoint(x: 0.18, y: 0.5), startRadius: 4, endRadius: 190)
                 }
-                .clipShape(.rect(cornerRadius: 22, style: .continuous))
+                .clipShape(.rect(cornerRadius: Radius.card, style: .continuous))
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
                 .strokeBorder(tier.accent.opacity(0.45), lineWidth: 1)
         }
         .onAppear {

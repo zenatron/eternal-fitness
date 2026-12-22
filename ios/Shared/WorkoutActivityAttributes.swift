@@ -24,6 +24,9 @@ nonisolated struct WorkoutActivityAttributes: ActivityAttributes, Sendable {
         /// an older build decodes.
         var heartRate: Int? = nil
         var activeCalories: Int? = nil
+
+        /// Whether a rest countdown is running, as of when this is drawn.
+        var isResting: Bool { restEndsAt.map { $0 > .now } ?? false }
     }
 
     var workoutName: String

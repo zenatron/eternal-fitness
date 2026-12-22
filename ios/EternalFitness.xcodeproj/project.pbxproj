@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		00A5D394C1E2280E35E340ED /* Haptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9C8E86DE0FB34B7BCC156BE /* Haptics.swift */; };
 		024642C6C64F6CEBFEFC5236 /* Stats.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D00B8132EB1C6D71A263FFA /* Stats.swift */; };
+		03428A3F3C97BE8AB55034A8 /* WorkoutSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05299B00E062D0E07F846A0B /* WorkoutSyncTests.swift */; };
 		0B58D0A25B1C8AE7F6D466DF /* WorkoutScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD311701B683E4F2E586F822 /* WorkoutScreen.swift */; };
 		0E39049C146F5DEDEAB1A45A /* WatchActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = B22B31E5ECCD72597B23940A /* WatchActivity.swift */; };
 		0E66179469FC780767EC26EE /* SystemServices.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0CE9BA2FB9518E440629E00 /* SystemServices.swift */; };
@@ -33,6 +34,7 @@
 		358A67DD437FD2017A57E708 /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1103146491D2B5954CB52558 /* Keychain.swift */; };
 		37ED5670F49E5073C200E2B0 /* EternalFitnessWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A3957FC141BF06FB5FD31634 /* EternalFitnessWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		3936053B7931DEC6D9E7538A /* PlanView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF78BEC955CB752733965235 /* PlanView.swift */; };
+		42B5F187248998C5BCE4BAB4 /* GymSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEE9174B98905C2B7AA03874 /* GymSyncTests.swift */; };
 		43510D2D6E51105DC01417AF /* Domain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8FF09FE6EDF0C73FC0E9B871 /* Domain.swift */; };
 		4BBA1B44DBF85B1DA074E3BC /* Heat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4483AF4326860539F42A4FDE /* Heat.swift */; };
 		4F00E75C23AB62F7D50EDE14 /* HealthLinker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BF396A9D7BB0176FD10A0B1 /* HealthLinker.swift */; };
@@ -51,6 +53,7 @@
 		7BFC0D4FE18F55BFCA8176F8 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 231E0D020C2531386FFA273A /* Theme.swift */; };
 		7DF21CE477CA093BAF4E96E3 /* FinishSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48AD1F18DE195886E20AA85E /* FinishSheet.swift */; };
 		7FA1BFFD7BE21C431C3D7C2D /* ProgressScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B0F821FD42940B17C37BAFA /* ProgressScreen.swift */; };
+		8009553C70D4B51167C48167 /* Avatar.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2EF2C2104308400C965E984 /* Avatar.swift */; };
 		807AAAE6DAB60FC975F91D10 /* ResponseCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBBAB6489680CBF2E3C10E1F /* ResponseCache.swift */; };
 		81A0C1947F53BBF04B15A896 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 75358EE531FE5AE47CD8FB3B /* AppIcon.icon */; };
 		82ABE8CD385C8784E2CB26E9 /* APIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8D7CEFB8CFEFDA490EE6120 /* APIClient.swift */; };
@@ -70,29 +73,44 @@
 		AE5F1DC6C79B01DFC50F68A2 /* ExerciseDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BF17ECA7BADE5A736E0E5EF /* ExerciseDetailView.swift */; };
 		AFA2CFEBBAA43585B345AAE0 /* TemplateEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 905C562DB7EE36851A509ED9 /* TemplateEditor.swift */; };
 		B255227170C8A55C91BE7CAF /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 75358EE531FE5AE47CD8FB3B /* AppIcon.icon */; };
+		B32DF1570FFB0A2D8622337E /* NoticesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFB5F079D0EA969ABB91DAB5 /* NoticesTests.swift */; };
 		B3C92750778DB6F9D059988C /* WorkoutActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38417BB52A0CF3E59E497532 /* WorkoutActivityAttributes.swift */; };
 		B526B36219ACE3CC76CF70C8 /* MetalBadge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB261179E4587F0969C0019B /* MetalBadge.swift */; };
+		B54A63430DA434B54E72345F /* RestStep.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E1BCF3236149B308D59E736 /* RestStep.swift */; };
 		B79214C5622D7BBB21E384CF /* PlanParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54A89E7364F35FC1034ABA42 /* PlanParser.swift */; };
 		C02365C9D5B90CFA2C66DCF8 /* Heat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4483AF4326860539F42A4FDE /* Heat.swift */; };
 		C16325986BC224F0736EE329 /* HistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B66527A7E2B2D6FA02F5644 /* HistoryView.swift */; };
 		C4654ED6BF3919C026FFBAA9 /* Supersets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39605EECDEECF9ECB404BBDB /* Supersets.swift */; };
 		C5FA0102EE77FF8DFFBEE5FA /* SessionRecap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73705C8A8E1AC43BD04CB751 /* SessionRecap.swift */; };
+		C831569C58270FF193B358F8 /* FakeServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D7B694A6B17E77BFA2AAB34 /* FakeServer.swift */; };
 		C9FF0A7C612C09C594DF4F4B /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = D753CCA58E142CCA3A7F36A6 /* AppDelegate.swift */; };
 		CA2DFA25F8334B383D128DFC /* ForgeWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = B288FBCC9B553B0DE682799C /* ForgeWidget.swift */; };
 		CBCCAFE34FB169A590F30CEA /* GymsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A6EB832533654151032A9FC /* GymsView.swift */; };
 		DB20CD42E7040F3D44ADEBF9 /* Workout.swift in Sources */ = {isa = PBXBuildFile; fileRef = C55258C9BAD21EB15D7B8085 /* Workout.swift */; };
 		E1C8A1C2DC68DC7035AABC53 /* ForgeToken.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B52C7177F6977B8B2E0DD80 /* ForgeToken.swift */; };
+		E2DE8F977388584930C8833B /* Notice.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA4D289D4E6DC174A39741D0 /* Notice.swift */; };
+		E557291320E2B5DF7EF8AA9A /* WorkoutMerge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03F1E1648F3B5B9D57F60A55 /* WorkoutMerge.swift */; };
 		E5B1FB5640B054113857B59B /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEE6EE18D7CC662F38C9C827 /* AppModel.swift */; };
+		E6AB933A94D8C1B7B3BB8C05 /* RestStep.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E1BCF3236149B308D59E736 /* RestStep.swift */; };
 		E7AF7AAACF7F6331278E27FA /* JSONValue.swift in Sources */ = {isa = PBXBuildFile; fileRef = C110C6839BEFED44F0E6FF6F /* JSONValue.swift */; };
 		E883F9163D9371BA2145B999 /* WatchMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5309246A13ECD7F24532DC77 /* WatchMessage.swift */; };
+		EAC4008C2D65390468B5A73F /* PayloadTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BDF12F37319211195576962 /* PayloadTests.swift */; };
 		ED03442FEED108598DAC440B /* Controls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62EB3B779C318601E9E130C9 /* Controls.swift */; };
 		EFA9B4DB971DB1B9F29AB40A /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79E1CB7E68C239DAB2674716 /* Session.swift */; };
 		FA0249A1B5DF6C1D9BA650E2 /* SignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BF9564FAB628E4AC0475B85 /* SignInView.swift */; };
+		FC16E22CF911E2FE7ED1864C /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 994ED8F0C6ADDA0BD37A7911 /* Components.swift */; };
 		FD5263477AB22583EF32E6F4 /* Shortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3F94DD3C2145408ECFC0CBA /* Shortcuts.swift */; };
 		FE28442AB6DA4DBF854E9720 /* FinishedSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D77ED06B8E8FF146EB958AF /* FinishedSheet.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		83BD955D17BFF57369E182D0 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 64CC462CCCAA601C92FC7770 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 9266ADC17BC68A36D76E83C8;
+			remoteInfo = EternalFitness;
+		};
 		BE1D1BC68FBA92C7665ECC4E /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 64CC462CCCAA601C92FC7770 /* Project object */;
@@ -137,6 +155,8 @@
 /* Begin PBXFileReference section */
 		0042C32683E628B230504601 /* WidgetSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSnapshot.swift; sourceTree = "<group>"; };
 		027C4E92908B689B8415F613 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		03F1E1648F3B5B9D57F60A55 /* WorkoutMerge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutMerge.swift; sourceTree = "<group>"; };
+		05299B00E062D0E07F846A0B /* WorkoutSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutSyncTests.swift; sourceTree = "<group>"; };
 		0B656143E9F04B13D1941029 /* WorkoutsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutsView.swift; sourceTree = "<group>"; };
 		0C038B4A0870ABB88BD76D6A /* RecapSections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecapSections.swift; sourceTree = "<group>"; };
 		0C7E8560B2A880BF0C36F3EB /* PhoneLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneLink.swift; sourceTree = "<group>"; };
@@ -145,6 +165,7 @@
 		1103146491D2B5954CB52558 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
 		13D4B149865EDA6CBB27923E /* PreviewHarness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewHarness.swift; sourceTree = "<group>"; };
 		1B0F821FD42940B17C37BAFA /* ProgressScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressScreen.swift; sourceTree = "<group>"; };
+		1BDF12F37319211195576962 /* PayloadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PayloadTests.swift; sourceTree = "<group>"; };
 		1BF17ECA7BADE5A736E0E5EF /* ExerciseDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExerciseDetailView.swift; sourceTree = "<group>"; };
 		1D596A6584B0D54BFE6369CA /* WorkoutManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutManager.swift; sourceTree = "<group>"; };
 		1D77ED06B8E8FF146EB958AF /* FinishedSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FinishedSheet.swift; sourceTree = "<group>"; };
@@ -154,6 +175,7 @@
 		38417BB52A0CF3E59E497532 /* WorkoutActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutActivityAttributes.swift; sourceTree = "<group>"; };
 		39605EECDEECF9ECB404BBDB /* Supersets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Supersets.swift; sourceTree = "<group>"; };
 		3A6EB832533654151032A9FC /* GymsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GymsView.swift; sourceTree = "<group>"; };
+		3A9E69C302DC3BF6F90D288B /* EternalFitnessTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = EternalFitnessTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		3B52C7177F6977B8B2E0DD80 /* ForgeToken.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForgeToken.swift; sourceTree = "<group>"; };
 		3C11E11F62B14778EDF1AF70 /* TierPieces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TierPieces.swift; sourceTree = "<group>"; };
 		4483AF4326860539F42A4FDE /* Heat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Heat.swift; sourceTree = "<group>"; };
@@ -164,6 +186,7 @@
 		576AB8BF6D663C468F042E35 /* EternalFitnessWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = EternalFitnessWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		58BB5B14F7F81BB58C6C0B25 /* TodayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayView.swift; sourceTree = "<group>"; };
 		5D53F5874B14EB44F0C13327 /* BodyHeatMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BodyHeatMap.swift; sourceTree = "<group>"; };
+		5D7B694A6B17E77BFA2AAB34 /* FakeServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakeServer.swift; sourceTree = "<group>"; };
 		62EB3B779C318601E9E130C9 /* Controls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Controls.swift; sourceTree = "<group>"; };
 		64A9A5E12A4F5C2E986DAB35 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		650B375CF802372A86EB6419 /* ActiveWorkoutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActiveWorkoutView.swift; sourceTree = "<group>"; };
@@ -181,10 +204,12 @@
 		7FD2AEF204D7CFA30199701B /* WorkoutController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutController.swift; sourceTree = "<group>"; };
 		81386CC6A87D7C8F4E770672 /* EternalFitness.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = EternalFitness.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		8DA05875EDDB08FA0C454F09 /* WorkoutIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutIntents.swift; sourceTree = "<group>"; };
+		8E1BCF3236149B308D59E736 /* RestStep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RestStep.swift; sourceTree = "<group>"; };
 		8EDC91C65FD7FF03F8E950BA /* TemplateDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TemplateDetailView.swift; sourceTree = "<group>"; };
 		8FF09FE6EDF0C73FC0E9B871 /* Domain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Domain.swift; sourceTree = "<group>"; };
 		905C562DB7EE36851A509ED9 /* TemplateEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TemplateEditor.swift; sourceTree = "<group>"; };
 		9230B3B5D5935236ECD31971 /* EternalFitnessApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EternalFitnessApp.swift; sourceTree = "<group>"; };
+		994ED8F0C6ADDA0BD37A7911 /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
 		9B131749376F5A6DE67BA5D8 /* BadgeArt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BadgeArt.swift; sourceTree = "<group>"; };
 		9BF396A9D7BB0176FD10A0B1 /* HealthLinker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthLinker.swift; sourceTree = "<group>"; };
 		9C69584C553ECDCB02C783CE /* HealthLinkView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthLinkView.swift; sourceTree = "<group>"; };
@@ -213,8 +238,12 @@
 		DA80A79062C7B58027D95EDF /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		DF78BEC955CB752733965235 /* PlanView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanView.swift; sourceTree = "<group>"; };
 		E17093E9454D58663491E22E /* EternalFitnessWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = EternalFitnessWidgets.entitlements; sourceTree = "<group>"; };
+		E2EF2C2104308400C965E984 /* Avatar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Avatar.swift; sourceTree = "<group>"; };
+		EEE9174B98905C2B7AA03874 /* GymSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GymSyncTests.swift; sourceTree = "<group>"; };
+		EFB5F079D0EA969ABB91DAB5 /* NoticesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoticesTests.swift; sourceTree = "<group>"; };
 		F0CE9BA2FB9518E440629E00 /* SystemServices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemServices.swift; sourceTree = "<group>"; };
 		F3F94DD3C2145408ECFC0CBA /* Shortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shortcuts.swift; sourceTree = "<group>"; };
+		FA4D289D4E6DC174A39741D0 /* Notice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notice.swift; sourceTree = "<group>"; };
 		FBBAB6489680CBF2E3C10E1F /* ResponseCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResponseCache.swift; sourceTree = "<group>"; };
 		FEE6EE18D7CC662F38C9C827 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -248,6 +277,7 @@
 			isa = PBXGroup;
 			children = (
 				81386CC6A87D7C8F4E770672 /* EternalFitness.app */,
+				3A9E69C302DC3BF6F90D288B /* EternalFitnessTests.xctest */,
 				576AB8BF6D663C468F042E35 /* EternalFitnessWatch.app */,
 				A3957FC141BF06FB5FD31634 /* EternalFitnessWidgets.appex */,
 			);
@@ -257,8 +287,11 @@
 		2955A87649AF4F3F24074F69 /* Design */ = {
 			isa = PBXGroup;
 			children = (
+				E2EF2C2104308400C965E984 /* Avatar.swift */,
 				9B131749376F5A6DE67BA5D8 /* BadgeArt.swift */,
+				994ED8F0C6ADDA0BD37A7911 /* Components.swift */,
 				AB261179E4587F0969C0019B /* MetalBadge.swift */,
+				FA4D289D4E6DC174A39741D0 /* Notice.swift */,
 				231E0D020C2531386FFA273A /* Theme.swift */,
 			);
 			path = Design;
@@ -276,6 +309,7 @@
 			isa = PBXGroup;
 			children = (
 				76CA84AD38A1A060BB8D9830 /* CardioFormat.swift */,
+				8E1BCF3236149B308D59E736 /* RestStep.swift */,
 				B22B31E5ECCD72597B23940A /* WatchActivity.swift */,
 				5309246A13ECD7F24532DC77 /* WatchMessage.swift */,
 			);
@@ -352,6 +386,7 @@
 				F0CE9BA2FB9518E440629E00 /* SystemServices.swift */,
 				B4D974506CC9D310FD680633 /* WatchWorkoutBridge.swift */,
 				7FD2AEF204D7CFA30199701B /* WorkoutController.swift */,
+				03F1E1648F3B5B9D57F60A55 /* WorkoutMerge.swift */,
 			);
 			path = Core;
 			sourceTree = "<group>";
@@ -391,6 +426,7 @@
 			children = (
 				C6961ABF8F2C5BE8FF63485C /* EternalFitness */,
 				13FE533411F761BE7DB2BED6 /* Shared */,
+				C7F933D4A69A6068CFCBC886 /* Tests */,
 				0ABDCC496DDD97419E49FB9D /* Watch */,
 				3D6C613FF4F26560F20D5E66 /* WatchShared */,
 				66C6F8D7A6F37C3374283AE5 /* Widgets */,
@@ -442,6 +478,18 @@
 				4569620A57BDC790BC43FF51 /* Resources */,
 			);
 			path = EternalFitness;
+			sourceTree = "<group>";
+		};
+		C7F933D4A69A6068CFCBC886 /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				5D7B694A6B17E77BFA2AAB34 /* FakeServer.swift */,
+				EEE9174B98905C2B7AA03874 /* GymSyncTests.swift */,
+				EFB5F079D0EA969ABB91DAB5 /* NoticesTests.swift */,
+				1BDF12F37319211195576962 /* PayloadTests.swift */,
+				05299B00E062D0E07F846A0B /* WorkoutSyncTests.swift */,
+			);
+			path = Tests;
 			sourceTree = "<group>";
 		};
 		D5C43F1B911253CFE25C0BFB /* Today */ = {
@@ -506,6 +554,24 @@
 			productReference = A3957FC141BF06FB5FD31634 /* EternalFitnessWidgets.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		776B1A10E44DA0B01F49389A /* EternalFitnessTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 3D170CA62710090CDA955B2C /* Build configuration list for PBXNativeTarget "EternalFitnessTests" */;
+			buildPhases = (
+				789EC06CC285D12DC7269F16 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				8913E9778B9C4025A551244D /* PBXTargetDependency */,
+			);
+			name = EternalFitnessTests;
+			packageProductDependencies = (
+			);
+			productName = EternalFitnessTests;
+			productReference = 3A9E69C302DC3BF6F90D288B /* EternalFitnessTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 		9266ADC17BC68A36D76E83C8 /* EternalFitness */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 62C781921D99672EF0466BDF /* Build configuration list for PBXNativeTarget "EternalFitness" */;
@@ -545,6 +611,10 @@
 						DevelopmentTeam = 9SQM8226ZH;
 						ProvisioningStyle = Automatic;
 					};
+					776B1A10E44DA0B01F49389A = {
+						DevelopmentTeam = 9SQM8226ZH;
+						ProvisioningStyle = Automatic;
+					};
 					9266ADC17BC68A36D76E83C8 = {
 						DevelopmentTeam = 9SQM8226ZH;
 						ProvisioningStyle = Automatic;
@@ -568,6 +638,7 @@
 				9266ADC17BC68A36D76E83C8 /* EternalFitness */,
 				75F4CB9FDA93786EE7FC54FF /* EternalFitnessWidgets */,
 				3306EADBF35018B45294259A /* EternalFitnessWatch */,
+				776B1A10E44DA0B01F49389A /* EternalFitnessTests */,
 			);
 		};
 /* End PBXProject section */
@@ -607,6 +678,18 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		789EC06CC285D12DC7269F16 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				C831569C58270FF193B358F8 /* FakeServer.swift in Sources */,
+				42B5F187248998C5BCE4BAB4 /* GymSyncTests.swift in Sources */,
+				B32DF1570FFB0A2D8622337E /* NoticesTests.swift in Sources */,
+				EAC4008C2D65390468B5A73F /* PayloadTests.swift in Sources */,
+				03428A3F3C97BE8AB55034A8 /* WorkoutSyncTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		EB61CCDAEDC687B636623EE9 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -614,6 +697,7 @@
 				1C26E3340C8768D186941B42 /* CardioFormat.swift in Sources */,
 				1C7E7A5527F74125EF9F1CA5 /* EternalWatchApp.swift in Sources */,
 				9CF9FBFE22A87B329BA8F7C5 /* PhoneLink.swift in Sources */,
+				B54A63430DA434B54E72345F /* RestStep.swift in Sources */,
 				0E39049C146F5DEDEAB1A45A /* WatchActivity.swift in Sources */,
 				E883F9163D9371BA2145B999 /* WatchMessage.swift in Sources */,
 				17E0DD11961702A747CB6AEB /* WorkoutManager.swift in Sources */,
@@ -630,10 +714,12 @@
 				7684C84DC7BF682A0E7C9D30 /* ActiveWorkoutView.swift in Sources */,
 				C9FF0A7C612C09C594DF4F4B /* AppDelegate.swift in Sources */,
 				E5B1FB5640B054113857B59B /* AppModel.swift in Sources */,
+				8009553C70D4B51167C48167 /* Avatar.swift in Sources */,
 				8F1FAFEF2B6FD781095BB5F4 /* BadgeArt.swift in Sources */,
 				6E4557008DBFDFB8D49C75A5 /* BodyHeatMap.swift in Sources */,
 				98E460D588AED8E01C64962D /* BodyMapPaths.swift in Sources */,
 				26CD54BC835804300FEEE9A2 /* CardioFormat.swift in Sources */,
+				FC16E22CF911E2FE7ED1864C /* Components.swift in Sources */,
 				94D9F3060224E83CD221F6A5 /* CrewView.swift in Sources */,
 				14CB78AC093D621800D81C19 /* DevicesView.swift in Sources */,
 				43510D2D6E51105DC01417AF /* Domain.swift in Sources */,
@@ -658,6 +744,7 @@
 				358A67DD437FD2017A57E708 /* Keychain.swift in Sources */,
 				B526B36219ACE3CC76CF70C8 /* MetalBadge.swift in Sources */,
 				980525FC5DD28BFDDF35993D /* NewExerciseView.swift in Sources */,
+				E2DE8F977388584930C8833B /* Notice.swift in Sources */,
 				B79214C5622D7BBB21E384CF /* PlanParser.swift in Sources */,
 				3936053B7931DEC6D9E7538A /* PlanView.swift in Sources */,
 				74B26F86376428A99416C258 /* PreviewHarness.swift in Sources */,
@@ -665,6 +752,7 @@
 				7FA1BFFD7BE21C431C3D7C2D /* ProgressScreen.swift in Sources */,
 				8AA0D1B6BE19C8C97BF599DE /* RecapSections.swift in Sources */,
 				807AAAE6DAB60FC975F91D10 /* ResponseCache.swift in Sources */,
+				E6AB933A94D8C1B7B3BB8C05 /* RestStep.swift in Sources */,
 				EFA9B4DB971DB1B9F29AB40A /* Session.swift in Sources */,
 				9A92B8F49C4750F9BF0FA735 /* SessionDetailView.swift in Sources */,
 				C5FA0102EE77FF8DFFBEE5FA /* SessionRecap.swift in Sources */,
@@ -688,6 +776,7 @@
 				26643A58EB3ABDCBF4815803 /* WorkoutBuilder.swift in Sources */,
 				17742635FDCD57B7CED743F2 /* WorkoutController.swift in Sources */,
 				33A785DDA35082A25458D35E /* WorkoutIntents.swift in Sources */,
+				E557291320E2B5DF7EF8AA9A /* WorkoutMerge.swift in Sources */,
 				70DF0D192DC67FDA07B58032 /* WorkoutsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -704,6 +793,11 @@
 			isa = PBXTargetDependency;
 			target = 75F4CB9FDA93786EE7FC54FF /* EternalFitnessWidgets */;
 			targetProxy = BE1D1BC68FBA92C7665ECC4E /* PBXContainerItemProxy */;
+		};
+		8913E9778B9C4025A551244D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 9266ADC17BC68A36D76E83C8 /* EternalFitness */;
+			targetProxy = 83BD955D17BFF57369E182D0 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -743,7 +837,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 13;
+				CURRENT_PROJECT_VERSION = 15;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = 9SQM8226ZH;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -831,7 +925,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 13;
+				CURRENT_PROJECT_VERSION = 15;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = 9SQM8226ZH;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -975,6 +1069,40 @@
 			};
 			name = Release;
 		};
+		C76A6CAC9B70D55A1594C1DB /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.eternalfitness.app.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/EternalFitness.app/EternalFitness";
+			};
+			name = Debug;
+		};
+		CDA34394729FBD96072F21D7 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.eternalfitness.app.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/EternalFitness.app/EternalFitness";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -983,6 +1111,15 @@
 			buildConfigurations = (
 				9FE1694E32EAC073C18FA231 /* Debug */,
 				42B094AD3C5C24551951B333 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		3D170CA62710090CDA955B2C /* Build configuration list for PBXNativeTarget "EternalFitnessTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C76A6CAC9B70D55A1594C1DB /* Debug */,
+				CDA34394729FBD96072F21D7 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

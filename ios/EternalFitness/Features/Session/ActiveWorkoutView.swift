@@ -7,6 +7,8 @@ import SwiftUI
 struct ActiveWorkoutView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .footnote) private var roundWidth: CGFloat = 64
 
     @State private var editing: SetRef?
     @State private var addingExercise = false
@@ -104,7 +106,21 @@ struct ActiveWorkoutView: View {
             } label: { Image(systemName: "ellipsis") }
             .accessibilityLabel("Workout options")
         }
+        // Always in reach without a bar over the list. Once every set is done
+        // it's the thing to do next, and the big button takes over below.
+        if hasExercises && !allDone {
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Finish") { finishing = true }
+                    .accessibilityHint("Review and save the workout")
+            }
+        }
     }
+
+    // Nothing to finish until there's a lift on the page; until then the
+    // empty state's Add exercise is the only prominent action.
+    private var hasExercises: Bool { !(workout.active?.template.exercises.isEmpty ?? true) }
+    private var allDone: Bool { hasExercises && workout.nextUp == nil }
 
     private func list(_ active: ActiveSession) -> some View {
         List {
@@ -125,7 +141,7 @@ struct ActiveWorkoutView: View {
             if active.template.exercises.isEmpty {
                 Section {
                     // Started empty: the one thing to do is pick the first lift.
-                    VStack(spacing: 14) {
+                    VStack(spacing: Space.l) {
                         Image(systemName: "dumbbell.fill")
                             .font(.system(size: 40, weight: .semibold))
                             .foregroundStyle(.tint)
@@ -136,11 +152,9 @@ struct ActiveWorkoutView: View {
                         Button { addingExercise = true } label: {
                             Label("Add exercise", systemImage: "plus").frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.glassProminent)
-                        .foregroundStyle(model.accent.onAccent)
-                        .controlSize(.large)
+                        .primaryAction()
                     }
-                    .padding(.vertical, 20)
+                    .padding(.vertical, Space.xl)
                     .frame(maxWidth: .infinity)
                     .listRowBackground(Theme.card)
                 }
@@ -179,7 +193,7 @@ struct ActiveWorkoutView: View {
                 })
                 .swipeActions(edge: .trailing) {
                     if perf.sets.count > 1 {
-                        Button(role: .destructive) { workout.removeSet(from: ex, setId: set.setId) } label: { Label("Delete", systemImage: "trash") }
+                        Button(role: .destructive) { remove(set, from: ex) } label: { Label("Delete", systemImage: "trash") }
                     }
                     if !set.completed {
                         Button { workout.skip(exercise: ex, setId: set.setId) } label: { Label("Skip", systemImage: "forward") }
@@ -214,10 +228,10 @@ struct ActiveWorkoutView: View {
                         }
                     }
                     if (workout.active?.template.exercises.count ?? 0) > 1 {
-                        Button(role: .destructive) { workout.removeExercise(ex) } label: { Label("Remove exercise", systemImage: "trash") }
+                        Button(role: .destructive) { remove(ex) } label: { Label("Remove exercise", systemImage: "trash") }
                     }
                 } label: {
-                    Image(systemName: "ellipsis.circle").frame(minWidth: 44, minHeight: 32)
+                    Image(systemName: "ellipsis.circle").frame(minWidth: 44, minHeight: 44)
                 }
                 .accessibilityLabel("\(ex.name) options")
             }
@@ -263,19 +277,24 @@ struct ActiveWorkoutView: View {
                 let key = "\(block[0].id)/\(r)"
                 if isDone(r) && !openRounds.contains(key) {
                     Button { withAnimation(.snappy) { _ = openRounds.insert(key) } } label: {
-                        HStack(spacing: 12) {
-                            Text("Round \(r + 1)").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                                .frame(width: 64, alignment: .leading)
-                            HStack(spacing: 16) {
+                        HStack(spacing: Space.m) {
+                            // Side by side while it fits; stacked at the
+                            // accessibility sizes, where it can't.
+                            let line = typeSize.isAccessibilitySize
+                                ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.xs)) : AnyLayout(HStackLayout(spacing: Space.l))
+                            line {
+                                Text("Round \(r + 1)").font(.footnote.weight(.semibold))
+                                    .frame(width: typeSize.isAccessibilitySize ? nil : roundWidth, alignment: .leading)
                                 ForEach(Array(perfs.enumerated()), id: \.offset) { i, perf in
                                     if r < perf.sets.count {
-                                        HStack(spacing: 5) {
-                                            Text("\(letter)\(i + 1)").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                                            Text(roundValue(perf.sets[r])).font(.subheadline).foregroundStyle(.secondary)
+                                        HStack(spacing: Space.xs) {
+                                            Text("\(letter)\(i + 1)").font(.caption.weight(.semibold))
+                                            Text(roundValue(perf.sets[r])).font(.subheadline)
                                         }
                                     }
                                 }
                             }
+                            .foregroundStyle(.secondary)
                             .monospacedDigit()
                             .lineLimit(1).minimumScaleFactor(0.8)
                             Spacer(minLength: 0)
@@ -290,21 +309,27 @@ struct ActiveWorkoutView: View {
                     .accessibilityHint("Shows its sets")
                 } else {
                     // An opened finished round folds back up from its label.
-                    Button { withAnimation(.snappy) { _ = openRounds.remove(key) } } label: {
-                        HStack {
+                    // Any other is plain text: a disabled button dims it past reading.
+                    Group {
+                        if isDone(r) {
+                            Button { withAnimation(.snappy) { _ = openRounds.remove(key) } } label: {
+                                HStack {
+                                    Text("Round \(r + 1)")
+                                    Spacer()
+                                    Image(systemName: "chevron.up").font(.caption.weight(.bold))
+                                }
+                                .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
                             Text(r == current ? "Round \(r + 1) · now" : "Round \(r + 1)")
-                            Spacer()
-                            if isDone(r) { Image(systemName: "chevron.up").font(.caption.weight(.bold)) }
                         }
+                    }
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(r == current ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!isDone(r))
                         .listRowBackground(Theme.card)
                         .listRowSeparator(.hidden, edges: .bottom)
-                        .listRowInsets(.init(top: 10, leading: 16, bottom: 0, trailing: 16))
+                        .listRowInsets(.init(top: 10, leading: 20, bottom: 0, trailing: 20))
                         .accessibilityAddTraits(.isHeader)
                     ForEach(Array(block.enumerated()), id: \.element.id) { i, ex in
                         let perf = perfs[i]
@@ -326,7 +351,7 @@ struct ActiveWorkoutView: View {
                             })
                             .swipeActions(edge: .trailing) {
                                 if perf.sets.count > 1 {
-                                    Button(role: .destructive) { workout.removeSet(from: ex, setId: set.setId) } label: { Label("Delete", systemImage: "trash") }
+                                    Button(role: .destructive) { remove(set, from: ex) } label: { Label("Delete", systemImage: "trash") }
                                 }
                                 if !set.completed {
                                     Button { workout.skip(exercise: ex, setId: set.setId) } label: { Label("Skip", systemImage: "forward") }
@@ -337,7 +362,7 @@ struct ActiveWorkoutView: View {
                     }
                 }
             }
-            HStack(spacing: 24) {
+            HStack(spacing: Space.xl) {
                 Button { withAnimation(.snappy) { block.forEach { workout.addSet(to: $0) } } } label: {
                     Label("Add round", systemImage: "plus").font(.subheadline.weight(.medium))
                 }
@@ -355,15 +380,14 @@ struct ActiveWorkoutView: View {
             }
             .listRowBackground(Theme.card)
         } header: {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                 Text(letter).font(.figure(.title3, weight: .bold)).foregroundStyle(.tint)
-                Text("Superset").font(.title3.weight(.semibold)).foregroundStyle(Color(.label))
-                Spacer()
-                if let current {
-                    Text("Round \(current + 1) of \(rounds)").font(.subheadline).monospacedDigit().foregroundStyle(Color(.secondaryLabel))
-                } else {
-                    Text("Done").font(.subheadline).foregroundStyle(Color(.secondaryLabel))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Superset").font(.title3.weight(.semibold)).foregroundStyle(Color(.label))
+                    Text(current.map { "Round \($0 + 1) of \(rounds)" } ?? "Done")
+                        .font(.subheadline).monospacedDigit().foregroundStyle(Color(.secondaryLabel))
                 }
+                Spacer()
                 Menu {
                     ForEach(Array(block.enumerated()), id: \.element.id) { i, ex in
                         Menu("\(letter)\(i + 1) \(ex.name)") {
@@ -374,11 +398,11 @@ struct ActiveWorkoutView: View {
                             Button { withAnimation(.snappy) { workout.removeFromSuperset(ex) } } label: {
                                 Label("Take out of superset", systemImage: "link.badge.plus")
                             }
-                            Button(role: .destructive) { workout.removeExercise(ex) } label: { Label("Remove exercise", systemImage: "trash") }
+                            Button(role: .destructive) { remove(ex) } label: { Label("Remove exercise", systemImage: "trash") }
                         }
                     }
                 } label: {
-                    Image(systemName: "ellipsis.circle").frame(minWidth: 44, minHeight: 32)
+                    Image(systemName: "ellipsis.circle").frame(minWidth: 44, minHeight: 44)
                 }
                 .accessibilityLabel("Superset \(letter) options")
             }
@@ -396,6 +420,18 @@ struct ActiveWorkoutView: View {
         }
     }
 
+    private func remove(_ set: PerformedSet, from ex: TemplateExercise) {
+        withAnimation(.snappy) {
+            if let undo = workout.removeSet(from: ex, setId: set.setId) { model.notices.undo("Set removed", undo) }
+        }
+    }
+
+    private func remove(_ ex: TemplateExercise) {
+        withAnimation(.snappy) {
+            if let undo = workout.removeExercise(ex) { model.notices.undo("\(ex.name) removed", undo) }
+        }
+    }
+
     private func isCardio(_ ex: TemplateExercise) -> Bool {
         model.exercise(ex.exerciseKey)?.isCardio ?? (ex.sets.first?.targetReps == nil && ex.sets.first?.targetDuration != nil)
     }
@@ -408,25 +444,22 @@ struct ActiveWorkoutView: View {
 
     @ViewBuilder
     private var bottomBar: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: Space.m) {
+            NoticeBar()
             if workout.restEndsAt != nil {
                 RestBar()
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            // Nothing to finish until there's a lift on the page; until then the
-            // empty state's Add exercise is the only prominent action.
-            if let active = workout.active, !active.template.exercises.isEmpty {
-                Button { finishing = true } label: {
-                    Text("Finish workout").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.glassProminent)
-                .foregroundStyle(model.accent.onAccent)
-                .controlSize(.large)
+            if allDone {
+                Button("Finish workout") { finishing = true }
+                    .primaryAction()
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .padding(.horizontal)
-        .padding(.bottom, 8)
+        .padding(.bottom, Space.s)
         .animation(.snappy, value: workout.restEndsAt)
+        .animation(.snappy, value: allDone)
     }
 
     /// Looks up last time first so the new lift can start from it; a slow or
@@ -453,7 +486,7 @@ struct WorkoutHeader: View {
     var body: some View {
         let workout = model.workout
         let t = workout.totals
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Space.m) {
             HStack(alignment: .firstTextBaseline) {
                 TimelineView(.periodic(from: .now, by: 1)) { ctx in
                     Text(Format.clock(seconds: Int(workout.elapsed(at: ctx.date))))
@@ -467,7 +500,7 @@ struct WorkoutHeader: View {
                     Text("Paused").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                 }
                 Spacer()
-                VStack(alignment: .trailing, spacing: 4) {
+                VStack(alignment: .trailing, spacing: Space.xs) {
                     SyncBadge(state: workout.syncState)
                     WatchBadge()
                 }
@@ -503,6 +536,7 @@ struct SyncBadge: View {
             case .saving: Label("Saving", systemImage: "arrow.triangle.2.circlepath.icloud")
             case .offline: Label("On this phone", systemImage: "icloud.slash")
             case .conflict: Label("Merging", systemImage: "arrow.triangle.merge")
+            case .phoneOnly: Label("On this phone. Another device has a workout open", systemImage: "iphone")
             }
         }
         .font(.caption.weight(.medium))
@@ -597,7 +631,9 @@ struct SetActions: ViewModifier {
                     Button { workout.skip(exercise: exercise, setId: set.setId) } label: { Label("Skip", systemImage: "forward") }
                 }
                 if setCount > 1 {
-                    Button(role: .destructive) { withAnimation(.snappy) { workout.removeSet(from: exercise, setId: set.setId) } } label: {
+                    Button(role: .destructive) { withAnimation(.snappy) {
+                            if let undo = workout.removeSet(from: exercise, setId: set.setId) { model.notices.undo("Set removed", undo) }
+                        } } label: {
                         Label("Delete", systemImage: "trash")
                     }
                 }
@@ -608,6 +644,7 @@ struct SetActions: ViewModifier {
 
 struct SetRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var typeSize
     let index: Int
     let set: PerformedSet
     let cardio: Bool
@@ -621,34 +658,41 @@ struct SetRow: View {
     let onToggle: () -> Void
     let onEdit: () -> Void
 
+    @ScaledMetric(relativeTo: .subheadline) private var markWidth: CGFloat = 28
+    @ScaledMetric(relativeTo: .title) private var scaledCheck: CGFloat = 30
+    private var check: CGFloat { min(scaledCheck, 44) }
+
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Space.m) {
             Text(label ?? kindMark)
                 .font(label == nil ? .subheadline.weight(.semibold) : .figure(.subheadline, weight: .bold))
                 .monospacedDigit()
                 .foregroundStyle(isNext ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                .frame(width: 28, alignment: .leading)
+                .lineLimit(1)
+                .frame(width: markWidth, alignment: .leading)
 
             Button(action: onEdit) {
                 VStack(alignment: .leading, spacing: 0) {
-                if let caption {
-                    Text(caption).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                }
-                if isLive {
-                    LiveCardio(metric: metric)
-                } else {
-                HStack(spacing: 6) {
-                    Text(valueText)
-                        .font(isEmpty ? .body : .figure(.title2, weight: .bold))
-                        .monospacedDigit()
-                        .strikethrough(set.isSkipped)
-                        .foregroundStyle(set.isSkipped || isEmpty ? .secondary : .primary)
-                    if let rpe = set.actualRpe {
-                        Text("RPE \(Format.number(rpe))").font(.caption).foregroundStyle(.secondary)
+                    if let caption {
+                        Text(caption).font(.footnote).foregroundStyle(.secondary)
+                            .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                            .multilineTextAlignment(.leading)
                     }
-                    Spacer(minLength: 0)
-                }
-                }
+                    if isLive {
+                        LiveCardio(metric: metric)
+                    } else {
+                        HStack(spacing: Space.s) {
+                            Text(valueText)
+                                .font(isEmpty ? .body : .figure(.title2, weight: .bold))
+                                .monospacedDigit()
+                                .strikethrough(set.isSkipped)
+                                .foregroundStyle(set.isSkipped || isEmpty || set.completed ? .secondary : .primary)
+                            if let rpe = set.actualRpe {
+                                Text("RPE \(Format.number(rpe))").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                    }
                 }
                 .frame(minHeight: 44)
                 .contentShape(.rect)
@@ -659,16 +703,15 @@ struct SetRow: View {
 
             Button(action: onToggle) {
                 Image(systemName: set.completed ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 30, weight: .semibold))
-                    .foregroundStyle(set.completed ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                    .font(.system(size: check, weight: .semibold))
+                    .foregroundStyle(set.completed ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                     .symbolEffect(.bounce, value: set.completed)
-                    .frame(width: 48, height: 48)
+                    .frame(width: max(48, check + 8), height: max(48, check + 8))
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityLabel(set.completed ? "Completed" : "Mark set \(index + 1) done")
         }
-        .opacity(set.completed ? 0.75 : 1)
     }
 
     private var kindMark: String {
@@ -706,7 +749,7 @@ struct LiveCardio: View {
         let bridge = WatchWorkoutBridge.shared
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let seconds = workout.cardioSeconds(at: context.date) ?? 0
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                 Image(systemName: workout.isRunning ? "record.circle" : "pause.circle")
                     .font(.footnote).foregroundStyle(.tint)
                     .symbolEffect(.pulse, isActive: workout.isRunning)
@@ -740,38 +783,28 @@ struct RestBar: View {
         if let end = workout.restEndsAt {
             TimelineView(.periodic(from: .now, by: 0.25)) { ctx in
                 let remaining = max(0, end.timeIntervalSince(ctx.date))
-                HStack(spacing: 14) {
-                    ZStack {
-                        Circle().stroke(.quaternary, lineWidth: 4)
-                        Circle()
-                            .trim(from: 0, to: workout.restTotal > 0 ? remaining / workout.restTotal : 0)
-                            .stroke(.tint, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
+                // The buttons go under the countdown when they don't fit beside it.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: Space.m) {
+                        countdown(remaining, of: workout.restTotal)
+                        Spacer(minLength: Space.s)
+                        HStack(spacing: Space.s) { buttons }.fixedSize()
                     }
-                    .frame(width: 34, height: 34)
-                    .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text("Rest").font(.caption).foregroundStyle(.secondary)
-                        Text(Format.clock(seconds: Int(remaining.rounded(.up))))
-                            .font(.figure(.title2)).monospacedDigit()
+                    VStack(alignment: .leading, spacing: Space.s) {
+                        countdown(remaining, of: workout.restTotal)
+                        HStack(spacing: Space.s) { buttons }
+                            .buttonSizing(.flexible)
+                            .minimumScaleFactor(0.6)
                     }
-                    .accessibilityElement(children: .combine)
-                    Spacer()
-                    Button("−15") { workout.adjustRest(by: -15); restTaps += 1 }
-                        .accessibilityLabel("15 seconds less")
-                    Button("+15") { workout.adjustRest(by: 15); restTaps += 1 }
-                        .accessibilityLabel("15 seconds more")
-                    Button("Skip") { workout.skipRest() }
-                        .fontWeight(.semibold)
                 }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
+                .secondaryAction()
+                .lineLimit(1)
+                .padding(.horizontal, Space.l)
+                .padding(.vertical, Space.m)
                 // Glass tinted with the page's own near-black: clear glass let large
                 // lift names scrolling beneath read through the countdown, and a
                 // grey fill turned it into a slab.
-                .glassEffect(.regular.tint(Theme.background.opacity(0.72)), in: .rect(cornerRadius: 24, style: .continuous))
+                .glassEffect(.regular.tint(Theme.background.opacity(0.72)), in: .rect(cornerRadius: Radius.card, style: .continuous))
                 .sensoryFeedback(.selection, trigger: restTaps)
                 .onChange(of: remaining <= 0) { _, done in if done { workout.restFinished() } }
                 // Three soft knocks for the last three seconds: time to pick the bar up, eyes free.
@@ -780,6 +813,39 @@ struct RestBar: View {
                 }
             }
         }
+    }
+
+    private func countdown(_ remaining: TimeInterval, of total: TimeInterval) -> some View {
+        HStack(spacing: Space.m) {
+            ZStack {
+                Circle().stroke(.quaternary, lineWidth: 4)
+                Circle()
+                    .trim(from: 0, to: total > 0 ? remaining / total : 0)
+                    .stroke(.tint, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+            .frame(width: 34, height: 34)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Rest").font(.caption).foregroundStyle(.secondary)
+                Text(Format.clock(seconds: Int(remaining.rounded(.up))))
+                    .font(.figure(.title2)).monospacedDigit()
+            }
+            .fixedSize()
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        let workout = model.workout
+        let step = Int(RestStep.seconds)
+        Button("−\(step)") { workout.adjustRest(by: -RestStep.seconds); restTaps += 1 }
+            .accessibilityLabel("\(step) seconds less")
+        Button("+\(step)") { workout.adjustRest(by: RestStep.seconds); restTaps += 1 }
+            .accessibilityLabel("\(step) seconds more")
+        Button("Skip") { workout.skipRest() }
+            .fontWeight(.semibold)
     }
 }
 
@@ -791,7 +857,7 @@ struct WorkoutAccessory: View {
     var body: some View {
         let workout = model.workout
         Button(action: open) {
-            HStack(spacing: 10) {
+            HStack(spacing: Space.m) {
                 Image(systemName: workout.restEndsAt != nil ? "timer" : "flame.fill")
                     .foregroundStyle(.tint)
                 VStack(alignment: .leading, spacing: 0) {
@@ -811,7 +877,7 @@ struct WorkoutAccessory: View {
                 .font(.figure(.headline, weight: .bold))
                 .monospacedDigit()
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, Space.l)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -861,8 +927,8 @@ struct ReorderExercisesSheet: View {
                     case .block(let i):
                         card(blocks[i], template: template)
                             .listRowInsets(EdgeInsets(top: 0, leading: 32, bottom: 0, trailing: 24))
-                            .listRowBackground(RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .fill(Theme.card).padding(.horizontal, 16))
+                            .listRowBackground(RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+                                .fill(Theme.card).padding(.horizontal, Space.l))
                             .listRowSeparator(.hidden)
                     case .joint(let i):
                         joint(above: blocks[i], below: blocks[i + 1])
@@ -899,30 +965,32 @@ struct ReorderExercisesSheet: View {
     private func card(_ block: [TemplateExercise], template: TemplateData?) -> some View {
         if block.count == 1 {
             liftRow(block[0], mark: nil, template: template)
-                .padding(.vertical, 14)
+                .padding(.vertical, Space.l)
                 .accessibilityElement(children: .combine)
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 let letter = template.flatMap { SupersetMark.of(block[0].id, in: $0) }.map { String($0.prefix(1)) } ?? "A"
                 Text("Superset \(letter)").font(.caption.weight(.semibold)).foregroundStyle(.tint)
-                    .padding(.top, 12).padding(.bottom, 6)
+                    .padding(.top, Space.m).padding(.bottom, Space.s)
                 ForEach(Array(block.enumerated()), id: \.element.id) { i, ex in
                     if i > 0 { split(before: ex, after: block[i - 1]) }
                     liftRow(ex, mark: "\(letter)\(i + 1)", template: template)
                 }
             }
-            .padding(.bottom, 12)
+            .padding(.bottom, Space.m)
         }
     }
 
     private func liftRow(_ ex: TemplateExercise, mark: String?, template: TemplateData?) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Space.m) {
             if let mark {
                 Text(mark)
                     .font(.figure(.subheadline, weight: .bold))
                     .foregroundStyle(model.accent.onAccent)
+                    // The rail between the badges keeps them one size.
+                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
                     .frame(width: 34, height: 26)
-                    .background(.tint, in: .rect(cornerRadius: 8, style: .continuous))
+                    .background(.tint, in: .rect(cornerRadius: Radius.chip, style: .continuous))
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(ex.name).font(.body.weight(.medium))
@@ -956,26 +1024,21 @@ struct ReorderExercisesSheet: View {
         Button {
             withAnimation(.snappy) { model.workout.supersetWithNext(above[above.count - 1]) }
         } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: Space.m) {
                 Image(systemName: "link")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color(.secondaryLabel))
                     .frame(width: 24, height: 24)
                     .background(Circle().strokeBorder(Color(.tertiaryLabel), style: StrokeStyle(lineWidth: 1.5, dash: [3, 2.5])))
                     .frame(width: 34)
-                Text("Superset").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                // A colour, not `.secondary`: that dims the button's accent instead.
+                Text("Superset").font(.caption.weight(.medium)).foregroundStyle(Color(.secondaryLabel))
                 Spacer(minLength: 0)
             }
-            .frame(height: 36)
+            .frame(minHeight: 44)
             .contentShape(.rect)
         }
         .buttonStyle(.borderless)
         .accessibilityLabel("Superset \(above[above.count - 1].name) with \(below[0].name)")
-    }
-
-    private func subtitle(_ ex: TemplateExercise, template: TemplateData?) -> String {
-        let sets = Format.count(ex.sets.count, "set")
-        guard let template, let mark = SupersetMark.of(ex.id, in: template) else { return sets }
-        return "Superset \(mark) · \(sets)"
     }
 }

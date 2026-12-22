@@ -1,3 +1,4 @@
+import { resolveExercise } from '@/lib/exerciseLookup';
 import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import { cleanHealthMetrics, healthMetricsSchema } from '@/lib/workout/healthMetrics';
 import { z } from 'zod';
@@ -119,7 +120,7 @@ async function importOne(database: typeof Db, userId: string, w: HealthWorkout, 
       totalVolume: 0,
     },
   };
-  const recomputed = recomputePerformanceVolume(performance, template, { fallbackToLibrary: true });
+  const recomputed = recomputePerformanceVolume(performance, template, { library: resolveExercise });
 
   return database.transaction(async (tx) => {
     const [session] = await tx.insert(workoutSessions).values({

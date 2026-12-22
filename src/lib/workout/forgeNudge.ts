@@ -73,9 +73,14 @@ const LOCK_KEY = 482_910_337;
 export async function runForgeNudges(now = new Date()): Promise<number> {
   if (!isPushConfigured()) return 0;
 
-  return db.transaction(async (tx) => {
+  // Decided and marked in one short transaction, sent after it commits: a slow
+  // push service must not hold a database connection and the lock with it.
+  // Marked before sending: a delivery failure costs one nudge, a crash
+  // mid-send can't cause a second.
+  const due = await db.transaction(async (tx) => {
+    const none: { userId: string; payload: PushPayload }[] = [];
     const [{ locked }] = await tx.execute<{ locked: boolean }>(sql`SELECT pg_try_advisory_xact_lock(${LOCK_KEY}) AS locked`);
-    if (!locked) return 0;
+    if (!locked) return none;
 
     // A single workout keeps the forge lit about 3.4 days; nothing older can matter.
     const litHorizon = new Date(now.getTime() - FORGE.halfLifeHours * 3_600_000 * Math.log2(1 / FORGE.lit) - 86_400_000);
@@ -90,7 +95,7 @@ export async function runForgeNudges(now = new Date()): Promise<number> {
           sql`EXISTS (SELECT 1 FROM ${pushSubscriptions} WHERE ${pushSubscriptions.userId} = ${users.id})`,
         ),
       ));
-    if (candidates.length === 0) return 0;
+    if (candidates.length === 0) return none;
 
     const rows = await tx
       .select({ userId: workoutSessions.userId, completedAt: workoutSessions.completedAt })
@@ -106,7 +111,7 @@ export async function runForgeNudges(now = new Date()): Promise<number> {
       byUser.set(r.userId, list);
     }
 
-    let nudged = 0;
+    const due = none;
     for (const c of candidates) {
       const decision = forgeNudgeFor({
         completions: byUser.get(c.userId) ?? [],
@@ -115,15 +120,19 @@ export async function runForgeNudges(now = new Date()): Promise<number> {
         alreadyNudgedFor: c.nudgedFor,
       });
       if (!decision) continue;
-      // Marked before sending: a delivery failure costs one nudge, a crash
-      // mid-send can't cause a second.
       await tx.update(userStats).set({ forgeNudgedFor: decision.coolsAt }).where(eq(userStats.userId, c.userId));
-      const result = await sendPushToUser(c.userId, decision.payload).catch((error) => {
-        console.error('Forge nudge failed:', error);
-        return null;
-      });
-      if (result && result.sent > 0) nudged++;
+      due.push({ userId: c.userId, payload: decision.payload });
     }
-    return nudged;
+    return due;
   });
+
+  let nudged = 0;
+  for (const { userId, payload } of due) {
+    const result = await sendPushToUser(userId, payload).catch((error) => {
+      console.error('Forge nudge failed:', error);
+      return null;
+    });
+    if (result && result.sent > 0) nudged++;
+  }
+  return nudged;
 }

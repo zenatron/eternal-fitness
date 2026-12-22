@@ -2,6 +2,17 @@ import Foundation
 
 // Read-only payloads. Field names follow the server routes one-for-one.
 
+/// A workout on the schedule, not done yet, so it has no totals.
+nonisolated struct PlannedWorkout: Decodable, Hashable, Identifiable, Sendable {
+    var id: String
+    var scheduledAt: Date?
+    var notes: String?
+    var workoutTemplateId: String?
+    var workoutTemplate: SessionSummary.TemplateRef?
+
+    var title: String { workoutTemplate?.name ?? "Workout" }
+}
+
 nonisolated struct Dashboard: Decodable, Sendable {
     struct ActivityDay: Decodable, Hashable, Sendable { var date: String; var completed: Bool }
     struct Activity: Decodable, Hashable, Identifiable, Sendable {
@@ -26,6 +37,8 @@ nonisolated struct Dashboard: Decodable, Sendable {
     }
     struct Progress: Decodable, Sendable {
         var workoutsCompleted: Int
+        /// This calendar month's; older servers send only the lifetime total.
+        var workoutsThisMonth: Int?
         var personalRecords: Int
         var weightProgress: WeightProgress
     }
@@ -47,7 +60,7 @@ nonisolated struct Dashboard: Decodable, Sendable {
     var forgeCoolsAt: Date?
     var progress: Progress
     var recentActivity: [Activity]
-    var upcomingWorkouts: [SessionSummary]?
+    var upcomingWorkouts: [PlannedWorkout]?
     var stats: Stats
     var totalPoints: Int
     var level: Int
@@ -166,6 +179,31 @@ nonisolated struct RecordList: Decodable, Sendable {
     var total: Int?
 }
 
+/// A cheer for a finished workout.
+nonisolated struct Reaction: Decodable, Hashable, Identifiable, Sendable {
+    enum Kind: String, Codable, CaseIterable, Identifiable, Sendable {
+        case fire, strong, clap
+        var id: String { rawValue }
+        var label: String {
+            switch self { case .fire: "On fire"; case .strong: "Strong"; case .clap: "Well done" }
+        }
+        var symbol: String {
+            switch self { case .fire: "flame.fill"; case .strong: "dumbbell.fill"; case .clap: "hands.clap.fill" }
+        }
+    }
+    var userId: String
+    var name: String
+    var kind: Kind
+    var id: String { userId }
+
+    /// "Ana", "Ana and Ben", "Ana, Ben, and 3 others".
+    static func names(_ reactions: [Reaction]) -> String {
+        let first = reactions.prefix(2).map { $0.name.split(separator: " ").first.map(String.init) ?? $0.name }
+        let more = reactions.count - first.count
+        return (first + (more > 0 ? [more == 1 ? "1 other" : "\(more) others"] : [])).formatted(.list(type: .and))
+    }
+}
+
 nonisolated struct Leaderboard: Decodable, Sendable {
     struct Entry: Decodable, Hashable, Identifiable, Sendable {
         var rank: Int
@@ -179,7 +217,16 @@ nonisolated struct Leaderboard: Decodable, Sendable {
         var weekXp: Int?
         var weekWorkouts: Int?
         var recent: [Date]?
+        /// Their picture; a path on the server, or the sign-in provider's address.
+        var avatarUrl: String?
+        /// Their newest workout this week, and who cheered it.
+        var latest: Latest?
         var id: String { userId }
+    }
+    struct Latest: Decodable, Hashable, Sendable {
+        var sessionId: String
+        var at: Date
+        var reactions: [Reaction]
     }
     var leaderboard: [Entry]
     var currentUserRank: Int?

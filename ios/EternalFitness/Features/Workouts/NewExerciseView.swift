@@ -27,7 +27,7 @@ struct NewExerciseView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            CardForm {
                 Section {
                     TextField("Name", text: $name)
                         .textInputAutocapitalization(.words)
@@ -58,8 +58,6 @@ struct NewExerciseView: View {
                     Section { Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.danger) }
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Theme.background)
             .navigationTitle("New exercise")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

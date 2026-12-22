@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getUserId } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { getActiveWorkout, putActiveWorkout } from '@/lib/workout/activeWorkout';
+import { getActiveWorkout, isSameStart, putActiveWorkout } from '@/lib/workout/activeWorkout';
 import { ActiveWorkoutSessionData } from '@/types/workout';
 import { updateSessionSchema } from '@/lib/validation/activeSession';
 
@@ -29,10 +29,11 @@ export async function POST(request: NextRequest) {
     const parsed = updateSessionSchema.safeParse(body);
     if (!parsed.success) return new NextResponse(null, { status: 204 });
 
-    const updates = parsed.data;
+    const { startedAt: about, ...updates } = parsed.data;
 
     const active = await getActiveWorkout(db, userId);
     if (!active) return new NextResponse(null, { status: 204 });
+    if (about && !isSameStart(active.startedAt, new Date(about))) return new NextResponse(null, { status: 204 });
 
     const current = active.data;
 

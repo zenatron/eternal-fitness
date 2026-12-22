@@ -71,7 +71,7 @@ struct SessionDetailView: View {
             // which shaved the first letter of the date off a clear row.
             Section {
             } header: {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: Space.m) {
                     Text(d.completedAt?.formatted(.dateTime.weekday(.wide).month(.wide).day().hour().minute()) ?? "")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -92,6 +92,10 @@ struct SessionDetailView: View {
                         Text(line).font(.subheadline.weight(.semibold)).monospacedDigit()
                             .accessibilityLabel("Cardio: \(line)")
                     }
+                    if let cheers = d.reactions, !cheers.isEmpty {
+                        Label("Cheered by \(Reaction.names(cheers))", systemImage: cheers[cheers.count - 1].kind.symbol)
+                            .font(.subheadline)
+                    }
                     if let notice = timeNotice(d) { notice }
                     if let notes = d.notes, !notes.isEmpty, !notes.hasPrefix("seed:") {
                         Text(notes).font(.body).foregroundStyle(Color(.label))
@@ -99,7 +103,7 @@ struct SessionDetailView: View {
                 }
                 .textCase(nil)
                 .foregroundStyle(Color(.label))
-                .padding(.bottom, 4)
+                .padding(.bottom, Space.xs)
             }
             if route.count > 1 {
                 Section {
@@ -129,7 +133,7 @@ struct SessionDetailView: View {
                 } header: {
                     NavigationLink(value: ExerciseRoute(key: item.performance.exerciseKey)) {
                         HStack {
-                            Text(item.name).font(.headline).foregroundStyle(.primary).textCase(nil)
+                            Text(item.name).listHeader()
                             Spacer()
                             Image(systemName: "chevron.right").font(.caption)
                         }
@@ -167,7 +171,7 @@ struct SessionDetailView: View {
         let parts = [d.activeCalories.map { "\(Int($0.rounded())) kcal" },
                      d.avgHeartRate.map { "\(Int($0.rounded())) bpm avg" },
                      d.maxHeartRate.map { "\(Int($0.rounded())) max" }].compactMap { $0 }
-        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+        return HStack(alignment: .firstTextBaseline, spacing: Space.s) {
             Image(systemName: "heart.fill").foregroundStyle(.pink).font(.footnote).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(parts.isEmpty ? "Linked to a Health workout" : parts.joined(separator: " · "))
@@ -198,7 +202,7 @@ struct SessionDetailView: View {
         let ours = "Eternal: finished \(d.completedAt?.formatted(date: .omitted, time: .shortened) ?? "—"), \(mins(d.duration ?? 0))"
             + (short ? ", \(Int(perSet!.rounded())) s a set" : "")
         return AnyView(
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: Space.s) {
                 Label(short ? "This time looks too short" : "The Watch timed this differently",
                       systemImage: short ? "exclamationmark.triangle.fill" : "clock.badge.questionmark")
                     .font(.subheadline.weight(.semibold))
@@ -212,22 +216,22 @@ struct SessionDetailView: View {
                     }
                 }
                 .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
-                HStack(spacing: 10) {
+                HStack(spacing: Space.m) {
                     if let w = watch {
                         Button(applyingTime ? "Saving…" : "Use the Watch's time") { Task { await useWatchTime(d, w) } }
-                            .buttonStyle(.borderedProminent).disabled(applyingTime)
+                            .secondaryAction().fontWeight(.semibold).disabled(applyingTime)
                         if !short {
                             Button("Keep Eternal's") { HealthSync.shared.keepEternalTime(d.id); keptTime = true }
-                                .buttonStyle(.bordered)
+                                .secondaryAction()
                         }
                     } else {
-                        Button("Edit time") { editing = true }.buttonStyle(.bordered)
+                        Button("Edit time") { editing = true }.secondaryAction()
                     }
                 }
                 .controlSize(.small)
             }
-            .padding(12)
-            .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 14, style: .continuous))
+            .padding(Space.m)
+            .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: Radius.control, style: .continuous))
         )
     }
 
@@ -238,7 +242,7 @@ struct SessionDetailView: View {
             try await HealthLinker(api: model.api).useWatchTime(sessionId: d.id, watch: w)
             model.historyRevision += 1
             await load()
-        } catch {}
+        } catch { model.notices.problem("The time wasn't changed.", error) }
     }
 
     private func unlink() async {
@@ -248,7 +252,7 @@ struct SessionDetailView: View {
             HealthSync.shared.markUnlinked(sessionId: d.id)
             model.historyRevision += 1
             await load()
-        } catch {}
+        } catch { model.notices.problem("The Watch workout is still linked.", error) }
     }
 
     private func cardioText(_ set: PerformedSet) -> String {
@@ -278,7 +282,11 @@ struct SessionDetailView: View {
     }
 
     private func delete() async {
-        try? await model.api.sendIgnoringResult("DELETE", "api/session/\(sessionId)")
+        do { try await model.api.sendIgnoringResult("DELETE", "api/session/\(sessionId)") }
+        catch {
+            model.notices.problem("This workout wasn't deleted.", error)
+            return
+        }
         model.historyRevision += 1
         await model.loadRecovery()
         dismiss()
@@ -304,7 +312,7 @@ struct EditSessionView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            CardForm {
                 Section {
                     DatePicker("Finished", selection: $date, in: ...Date.now)
                     Stepper(value: $minutes, in: 1...600, step: 5) { LabeledContent("Duration", value: "\(minutes) min") }
@@ -313,8 +321,6 @@ struct EditSessionView: View {
                 PerformanceEditor(exercises: detail.orderedExercises.map { ($0.id, $0.name) }, performance: $performance, focus: $setFocus)
                 if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
             }
-            .scrollContentBackground(.hidden)
-            .background(Theme.background)
             .navigationTitle("Edit workout")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -410,7 +416,7 @@ struct CompactSetEditor: View {
     var focus: FocusState<Bool>.Binding
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: Space.s) {
             Button { set.completed.toggle(); set.skipped = false } label: {
                 Image(systemName: set.completed ? "checkmark.circle.fill" : "circle").font(.title2)
                     .foregroundStyle(set.completed ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
@@ -461,7 +467,7 @@ struct LogWorkoutView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            CardForm {
                 Section {
                     Picker("Workout", selection: $templateId) {
                         Text("Choose…").tag(String?.none)
@@ -478,8 +484,6 @@ struct LogWorkoutView: View {
                 }
                 if let error { Section { Text(error).foregroundStyle(Theme.danger) } }
             }
-            .scrollContentBackground(.hidden)
-            .background(Theme.background)
             .navigationTitle("Log a workout")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -562,7 +566,7 @@ struct WatchWorkoutPicker: View {
 
     var body: some View {
         NavigationStack {
-            List {
+            CardList {
                 if let w = askTime {
                     Section {
                         Button {
@@ -608,7 +612,7 @@ struct WatchWorkoutPicker: View {
         return Button {
             Task { await link(w) }
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: Space.m) {
                 Image(systemName: w.activity.symbol).frame(width: 24).foregroundStyle(.secondary).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(w.title).font(.body.weight(.semibold)).foregroundStyle(.primary)
@@ -699,7 +703,7 @@ struct RouteMap: View {
             }
             if let last = points.last {
                 Annotation("Finish", coordinate: last) {
-                    Image(systemName: "flag.checkered").font(.caption.bold()).padding(4)
+                    Image(systemName: "flag.checkered").font(.caption.bold()).padding(Space.xs)
                         .background(.background, in: .circle)
                 }
                 .annotationTitles(.hidden)

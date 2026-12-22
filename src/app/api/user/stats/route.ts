@@ -1,7 +1,7 @@
 import { getUserId } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { userStats, workoutSessions, monthlyStats } from '@/lib/db/schema';
-import { eq, and, isNotNull, desc, sql } from 'drizzle-orm';
+import { setEntries, userStats, workoutSessions, monthlyStats } from '@/lib/db/schema';
+import { eq, and, countDistinct, isNotNull, desc, sql } from 'drizzle-orm';
 import { UserPersonalRecords } from '@/types/personalRecords';
 import { exerciseDisplayName } from '@/lib/exerciseLookup';
 import { addDays, dayKeyOf, todayKey } from '@/utils/datetime';
@@ -9,14 +9,6 @@ import { getUserTimeZone } from '@/lib/userTimeZone';
 import { computeStreakFromDates } from '@/lib/workout/completion';
 import { errorResponse, successResponse } from '@/lib/api/response';
 import { sessionDisplayName, snapshotNameSql } from '@/lib/sessionName';
-
-/**
- * How far back the top-exercise breakdown looks. Bounded because this runs on
- * every profile load; well beyond the window anyone reads meaning into.
- */
-const TOP_EXERCISE_SESSION_LIMIT = 500;
-
-
 
 function convertStoredPRsToDisplayFormat(personalRecords: UserPersonalRecords) {
   const displayRecords: Array<{
@@ -77,11 +69,11 @@ export async function GET() {
     if (!userId) return errorResponse('Unauthorized', 401);
 
     /*
-     * All five reads depend only on `userId`, so they run as one parallel batch —
-     * each used to be awaited in turn, five sequential round trips per profile
+     * All six reads depend only on `userId`, so they run as one parallel batch —
+     * each used to be awaited in turn, one round trip after another per profile
      * load.
      */
-    const [timeZone, statsRows, recentSessions, monthly, allSessions] = await Promise.all([
+    const [timeZone, statsRows, recentSessions, monthly, allSessions, topRows] = await Promise.all([
       getUserTimeZone(userId),
       db.select().from(userStats).where(eq(userStats.userId, userId)),
 
@@ -116,69 +108,33 @@ export async function GET() {
         .orderBy(desc(monthlyStats.year), desc(monthlyStats.month))
         .limit(12),
 
-      /*
-       * Top-exercise stats are derived from the recent history only, and project
-       * just the `performance` sub-object.
-       *
-       * This previously fetched every completed session with its full
-       * `performanceData` — including a whole `templateSnapshot` per row — on
-       * every single profile page load, and grew without bound as the user
-       * trained. The snapshot was only used to look up an exercise name, which
-       * `exerciseKey` already answers.
-       */
+      // When and how much, for the charts and the streak: two small columns, so
+      // the whole history is cheap.
+      db
+        .select({ completedAt: workoutSessions.completedAt, totalVolume: workoutSessions.totalVolume })
+        .from(workoutSessions)
+        .where(and(eq(workoutSessions.userId, userId), isNotNull(workoutSessions.completedAt)))
+        .orderBy(desc(workoutSessions.completedAt)),
+
+      // Added up by the database from one row per set, rather than parsing
+      // hundreds of whole workouts here.
       db
         .select({
-          id: workoutSessions.id,
-          completedAt: workoutSessions.completedAt,
-          totalVolume: workoutSessions.totalVolume,
-          performance: sql<
-            Record<string, { exerciseKey: string; totalVolume?: number; sets?: unknown[] }> | null
-          >`${workoutSessions.performanceData} -> 'performance'`,
+          exerciseKey: setEntries.exerciseKey,
+          totalVolume: sql<number>`sum(${setEntries.volume})`.mapWith(Number),
+          sessionCount: countDistinct(setEntries.sessionId),
+          maxWeight: sql<number>`coalesce(max(${setEntries.weight}), 0)`.mapWith(Number),
         })
-        .from(workoutSessions)
-        .where(and(
-          eq(workoutSessions.userId, userId),
-          isNotNull(workoutSessions.completedAt),
-          isNotNull(workoutSessions.performanceData),
-        ))
-        .orderBy(desc(workoutSessions.completedAt))
-        .limit(TOP_EXERCISE_SESSION_LIMIT),
+        .from(setEntries)
+        .where(eq(setEntries.userId, userId))
+        .groupBy(setEntries.exerciseKey)
+        .orderBy(desc(sql`sum(${setEntries.volume})`), setEntries.exerciseKey)
+        .limit(10),
     ]);
 
     const stats = statsRows[0];
 
-    const exerciseStats = new Map();
-    allSessions.forEach(session => {
-      {
-        const data = { performance: session.performance } as any;
-        if (data.performance) {
-          Object.values(data.performance).forEach((exercisePerf: any) => {
-            const key = exercisePerf.exerciseKey;
-            const name = key ? exerciseDisplayName(key) : key;
-
-            if (!exerciseStats.has(key)) {
-              exerciseStats.set(key, { exerciseKey: key, name, totalVolume: 0, sessionCount: 0, maxWeight: 0 });
-            }
-
-            const s = exerciseStats.get(key);
-            s.sessionCount += 1;
-            s.totalVolume += exercisePerf.totalVolume || 0;
-
-            if (exercisePerf.sets) {
-              exercisePerf.sets.forEach((set: any) => {
-                if (set.completed && set.actualWeight) {
-                  s.maxWeight = Math.max(s.maxWeight, set.actualWeight);
-                }
-              });
-            }
-          });
-        }
-      }
-    });
-
-    const topExercises = Array.from(exerciseStats.values())
-      .sort((a, b) => b.totalVolume - a.totalVolume)
-      .slice(0, 10);
+    const topExercises = topRows.map((r) => ({ ...r, name: exerciseDisplayName(r.exerciseKey) }));
 
     const personalRecordsArray = stats?.personalRecords
       ? convertStoredPRsToDisplayFormat(stats.personalRecords as any)
@@ -210,9 +166,7 @@ export async function GET() {
       });
     }
 
-    // Live, like the dashboard: the stored figure never cools on its own. The
-    // 500 most recent sessions cover any run still lit; the stored longest
-    // covers older history.
+    // Live, like the dashboard: the stored figure never cools on its own.
     const forge = computeStreakFromDates(
       allSessions.map(s => s.completedAt!),
       timeZone,
@@ -222,7 +176,7 @@ export async function GET() {
     const statsData = {
       totalWorkouts: stats?.totalWorkouts || allSessions.length,
       totalSets: stats?.totalSets || 0,
-      totalExercises: stats?.totalExercises || exerciseStats.size,
+      totalExercises: stats?.totalExercises || 0,
       totalVolume: stats?.totalVolume || allSessions.reduce((sum, s) => sum + (s.totalVolume || 0), 0),
       totalTrainingHours: stats?.totalTrainingHours || 0,
       currentStreak: forge.currentStreak,

@@ -6,6 +6,7 @@ import { and, desc, eq, gte, isNotNull, sql } from 'drizzle-orm';
 import type { ExercisePerformance } from '@/types/workout';
 import { computeRegionLoad, type LoadedExercise, type RegionLoad } from '@/utils/muscleLoad';
 import { errorResponse, successResponse } from '@/lib/api/response';
+import { exerciseLookupFor } from '@/lib/userExerciseLookup';
 
 /**
  * Per-region training load for recent sessions.
@@ -65,6 +66,7 @@ export async function GET(request: NextRequest) {
       )
       .orderBy(desc(workoutSessions.completedAt));
 
+    const lookup = await exerciseLookupFor(userId);
     const events: RecoveryLoadEvent[] = [];
 
     for (const session of sessions) {
@@ -76,7 +78,7 @@ export async function GET(request: NextRequest) {
         sets: entry.sets ?? [],
       }));
 
-      const load = computeRegionLoad(exercises);
+      const load = computeRegionLoad(exercises, lookup);
       // A session that trained nothing recognisable adds nothing to the map.
       if (Object.values(load).every((v) => v === 0)) continue;
 

@@ -58,6 +58,8 @@ export const updateSessionSchema = z.object({
    */
   lastPauseTime: z.string().nullish(),
   segmentStartedAt: z.string().nullish(),
+  /** Which workout this is about; a mismatch with the stored one is a 409. */
+  startedAt: z.string().datetime({ offset: true }).optional(),
   /** Optimistic concurrency token; the server rejects a stale one with 409. */
   version: z.number().optional(),
 });

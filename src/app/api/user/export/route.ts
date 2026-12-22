@@ -1,6 +1,6 @@
 import { getUserId } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { users, userStats, monthlyStats, workoutSessions, workoutTemplates } from '@/lib/db/schema';
+import { userExercises, users, userStats, monthlyStats, workoutSessions, workoutTemplates } from '@/lib/db/schema';
 import { eq } from 'drizzle-orm';
 import { errorResponse } from '@/lib/api/response';
 
@@ -14,7 +14,7 @@ export async function GET() {
     const userId = await getUserId();
     if (!userId) return errorResponse('Unauthorized', 401);
 
-    const [[user], stats, sessions, templates, monthly] = await Promise.all([
+    const [[user], stats, sessions, templates, monthly, customExercises] = await Promise.all([
       db.select({
         id: users.id,
         email: users.email,
@@ -36,11 +36,13 @@ export async function GET() {
         accentTheme: users.accentTheme,
         image: users.image,
         avatarUpdatedAt: users.avatarUpdatedAt,
+        trainingSetup: users.trainingSetup,
       }).from(users).where(eq(users.id, userId)),
       db.select().from(userStats).where(eq(userStats.userId, userId)),
       db.select().from(workoutSessions).where(eq(workoutSessions.userId, userId)),
       db.select().from(workoutTemplates).where(eq(workoutTemplates.userId, userId)),
       db.select().from(monthlyStats).where(eq(monthlyStats.userId, userId)),
+      db.select().from(userExercises).where(eq(userExercises.userId, userId)),
     ]);
 
     if (!user) return errorResponse('User not found', 404);
@@ -53,6 +55,7 @@ export async function GET() {
       sessions,
       templates,
       monthlyStats: monthly,
+      customExercises,
     };
 
     const body = JSON.stringify(payload, null, 2);

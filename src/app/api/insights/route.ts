@@ -5,6 +5,7 @@ import { workoutSessions } from '@/lib/db/schema';
 import { and, asc, eq, gte, isNotNull, sql } from 'drizzle-orm';
 import type { ExercisePerformance } from '@/types/workout';
 import { errorResponse, successResponse } from '@/lib/api/response';
+import { exerciseLookupFor } from '@/lib/userExerciseLookup';
 import { getUserTimeZone } from '@/lib/userTimeZone';
 import { addDays, dayKeyOf, startOfDayInZone, todayKey } from '@/utils/datetime';
 import { buildStrengthInsights, type InsightSession } from '@/utils/strengthInsights';
@@ -68,7 +69,7 @@ export async function GET(request: NextRequest) {
         })),
       }));
 
-    const insights = buildStrengthInsights(sessions, { from, today });
+    const insights = buildStrengthInsights(sessions, { from, today, lookup: await exerciseLookupFor(userId) });
 
     return successResponse({
       period,

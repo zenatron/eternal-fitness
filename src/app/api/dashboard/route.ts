@@ -201,6 +201,8 @@ export async function GET() {
       forgeCoolsAt: forge.coolsAt?.toISOString() ?? null,
       progress: {
         workoutsCompleted: stats?.totalWorkouts || 0,
+        /** Finished this calendar month, in the user's zone. */
+        workoutsThisMonth: currentMonthStats?.workoutsCount ?? 0,
         personalRecords: personalRecordsCount,
         weightProgress: (() => {
           // Direction-aware, measured from the weight recorded when the goal was

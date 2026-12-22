@@ -35,16 +35,24 @@ final class WorkoutController {
         /// off writing Eternal's own copy until the Watch's has had time to
         /// arrive and be linked.
         var watchKey: String?
+        /// The unit its weights are in, in case the account's changes before
+        /// this arrives.
+        var useMetric: Bool?
+        /// Whether the server had this workout open. When it didn't, there is
+        /// no stored copy to bring up to date, only someone else's to spoil.
+        var registered: Bool?
         /// What the Watch saved, when it answered the finish in time.
         var watchWorkout: WatchWorkoutResult?
     }
 
-    enum SyncState: Equatable { case synced, saving, offline, conflict }
+    /// `phoneOnly`: another device has a workout of its own open, so this one
+    /// stays here until it's finished.
+    enum SyncState: Equatable { case synced, saving, offline, conflict, phoneOnly }
 
     private(set) var active: ActiveSession?
     private(set) var syncState: SyncState = .synced
     /// When the rest countdown ends; nil when no rest is running.
-    private(set) var restEndsAt: Date?
+    private(set) var restEndsAt: Date? { didSet { if restEndsAt != oldValue { saveRest() } } }
     /// Wakes when the rest ends, so a cardio set's clock starts on time
     /// even with nothing on screen to notice.
     private var restWake: Task<Void, Never>?
@@ -90,6 +98,13 @@ final class WorkoutController {
 
     private let api: APIClient
     private var dirty = false
+    /// Whether the server has the workout in progress. False for one started
+    /// with no signal, until it can be handed over.
+    private var registered = true
+    /// Workouts finished or discarded here, newest last. If the server still
+    /// shows one (the discard never reached it), it is ended there, not
+    /// brought back here.
+    private var closedKeys: [String] = Storage.load([String].self, from: Storage.closedFile) ?? []
     private var syncTask: Task<Void, Never>?
     private let liveActivity = LiveActivityController()
     /// Resolves an exercise key against the library; set by AppModel. Used to
@@ -109,6 +124,20 @@ final class WorkoutController {
             Storage.remove(Storage.pendingFile)
         }
         dirty = Storage.load(Bool.self, from: Storage.dirtyFile) ?? false
+        registered = Storage.load(Bool.self, from: Storage.registeredFile) ?? true
+        // iOS often closes an app behind a locked screen, mid-rest included.
+        if active != nil, let rest = Storage.load(Rest.self, from: Storage.restFile), rest.endsAt > .now {
+            restTotal = rest.total
+            restEndsAt = rest.endsAt
+            wakeAfterRest(rest.endsAt)
+        }
+    }
+
+    private struct Rest: Codable { var endsAt: Date; var total: TimeInterval }
+
+    private func saveRest() {
+        if let restEndsAt { Storage.save(Rest(endsAt: restEndsAt, total: restTotal), to: Storage.restFile) }
+        else { Storage.remove(Storage.restFile) }
     }
 
     var isRunning: Bool { active?.isTimerActive ?? false }
@@ -121,32 +150,49 @@ final class WorkoutController {
         await flushPending()
         await HealthSync.shared.flush()
         do {
-            let envelope: ActiveSessionEnvelope = try await api.get("api/session/active")
+            let envelope: ActiveSessionEnvelope = try await api.getFresh("api/session/active")
             let remote = envelope.activeSession.map(Self.normalised)
-            switch (active, remote) {
-            case (nil, let r?):
-                setActive(r, dirty: false)
-            case (_?, nil):
-                // Finished or discarded on another device.
-                clearLocal()
-            case (let l?, let r?):
-                if l.templateId != r.templateId || abs((l.startedAt ?? .distantPast).timeIntervalSince(r.startedAt ?? .distantPast)) > 1 {
-                    setActive(r, dirty: false)
-                } else if dirty {
-                    var merged = l
-                    merged.version = r.version
-                    setActive(merged, dirty: true)
-                    scheduleSync(immediately: true)
-                } else if (r.version ?? 0) > (l.version ?? 0) {
-                    setActive(r, dirty: false)
+            let local = active.map { WorkoutMerge.Local(session: $0, dirty: dirty, registered: registered) }
+            switch WorkoutMerge.decide(local: local, remote: remote,
+                                       finishing: Set(pendingCompletions.map(\.idempotencyKey)), closed: Set(closedKeys)) {
+            case .nothing: break
+            case .adoptRemote:
+                if let remote { setActive(remote, dirty: false, registered: true) }
+            case .dropLocal: clearLocal()
+            case .register:
+                if let mine = active { setActive(mine, dirty: true, registered: false) }
+                scheduleSync(immediately: true)
+            case .resend:
+                if var mine = active {
+                    mine.version = remote?.version
+                    setActive(mine, dirty: true, registered: true)
                 }
-            case (nil, nil):
-                break
+                scheduleSync(immediately: true)
+            case .keepOnPhone:
+                if let mine = active { setActive(mine, dirty: true, registered: false) }
+                syncState = .phoneOnly
+            case .endRemote:
+                if let remote { await endOnServer(remote) }
+                // With that one gone, there's room for the workout here.
+                if active != nil, dirty || !registered { scheduleSync(immediately: true) }
             }
         } catch {
             if dirty { syncState = .offline }
         }
         refreshLiveActivity()
+    }
+
+    /// Ends one workout on the server, and only that one: a workout another
+    /// device started since is left alone. Retried by `reconcile`.
+    private func endOnServer(_ session: ActiveSession) async {
+        guard let started = session.startedAt else { return }
+        try? await api.sendIgnoringResult("DELETE", "api/session/active", query: ["startedAt": JSONCoding.isoString(started)])
+    }
+
+    private func close(_ key: String) {
+        closedKeys.removeAll { $0 == key }
+        closedKeys = Array((closedKeys + [key]).suffix(30))
+        Storage.save(closedKeys, to: Storage.closedFile)
     }
 
     enum StartError: LocalizedError {
@@ -198,37 +244,70 @@ final class WorkoutController {
         return "\(date.formatted(.dateTime.weekday(.wide))) \(part)"
     }
 
-    private func start(templateId: String, name: String, data: TemplateData) async throws {
-        struct Payload: Encodable { let templateId: String; let templateName: String; let template: TemplateData }
+    /// The server is asked first, briefly, because it knows if a workout is
+    /// already open on another device. With no answer the workout starts here
+    /// anyway and is handed over when there's a connection.
+    private func start(templateId: String, name: String, data: TemplateData, retrying: Bool = true) async throws {
+        guard active == nil else { throw StartError.alreadyActive }
+        // To the millisecond, as the server keeps it: the start is the workout's identity.
+        let now = Date(timeIntervalSince1970: (Date.now.timeIntervalSince1970 * 1000).rounded() / 1000)
+        var session = ActiveSession(templateId: templateId, templateName: name, originalTemplate: data,
+                                    startedAt: now, performance: [:], sessionNotes: "", isTimerActive: true,
+                                    accumulatedSeconds: 0, segmentStartedAt: now, version: 1)
+        var known = false
+        do {
+            let answer = try await register(session, timeout: 5)
+            session.version = answer.version
+            // Servers before 4.3 choose the start themselves.
+            if let theirs = answer.startedAt { session.startedAt = theirs; session.segmentStartedAt = theirs }
+            known = true
+        } catch let error as APIError where error.isConnectivity {
+            // Started here; `scheduleSync` hands it over.
+        } catch RegisterError.another {
+            await reconcile()
+            // What was in the way was a workout already over on this phone.
+            if active == nil, retrying { return try await start(templateId: templateId, name: name, data: data, retrying: false) }
+            throw StartError.alreadyActive
+        }
+        // Two taps, or the Watch at the same moment: the first one stands.
+        guard active == nil else { throw StartError.alreadyActive }
+        session = Self.normalised(session)
+        seedPerformance(&session)
+        setActive(session, dirty: true, registered: known)
+        Haptics.start()
+        if known { scheduleSync(immediately: true) } else { syncState = .offline }
+        lastWatchWorkout = nil
+        liveActivity.start(name: session.templateName, state: activityState())
+        let key = Self.completionKey(session)
+        let activity = watchActivity(for: session.template)
+        cardioTimer = nil
+        armCardioTimer()
+        Task { await WatchWorkoutBridge.shared.start(key: key, name: session.templateName, activity: activity) }
+    }
+
+    private enum RegisterError: Error { case another }
+
+    /// Gives the server a workout that started on this phone. Answering
+    /// "already active" about this very workout (an earlier try whose reply
+    /// was lost) counts as done.
+    private func register(_ session: ActiveSession, timeout: TimeInterval? = nil) async throws -> (version: Int?, startedAt: Date?) {
+        struct Payload: Encodable { let templateId: String; let templateName: String; let template: TemplateData; let startedAt: Date? }
         do {
             let envelope: ActiveSessionEnvelope = try await api.send("POST", "api/session/active",
-                body: Payload(templateId: templateId, templateName: name, template: data))
-            guard var session = envelope.activeSession else { return }
-            session = Self.normalised(session)
-            session.accumulatedSeconds = 0
-            session.segmentStartedAt = session.startedAt ?? .now
-            session.isTimerActive = true
-            seedPerformance(&session)
-            setActive(session, dirty: true)
-            Haptics.start()
-            scheduleSync(immediately: true)
-            lastWatchWorkout = nil
-            liveActivity.start(name: session.templateName, state: activityState())
-            let key = Self.completionKey(session)
-            let activity = watchActivity(for: session.template)
-            cardioTimer = nil
-            armCardioTimer()
-            Task { await WatchWorkoutBridge.shared.start(key: key, name: session.templateName, activity: activity) }
+                body: Payload(templateId: session.templateId, templateName: session.templateName,
+                              template: session.originalTemplate, startedAt: session.startedAt), timeout: timeout)
+            return (envelope.activeSession?.version, envelope.activeSession?.startedAt)
         } catch APIError.server(let status, _) where status == 409 {
-            await reconcile()
-            throw StartError.alreadyActive
+            let envelope: ActiveSessionEnvelope = try await api.getFresh("api/session/active")
+            guard let remote = envelope.activeSession, WorkoutMerge.same(remote, session) else { throw RegisterError.another }
+            return (remote.version, nil)
         }
     }
 
     /// Identifies a workout from its start: the completion's idempotency key,
     /// and the key the Watch's workout carries.
     static func completionKey(_ session: ActiveSession) -> String {
-        "complete:\(session.templateId):\(Int((session.startedAt ?? .now).timeIntervalSince1970 * 1000))"
+        WorkoutMerge.key(session)
     }
 
     /// Pairs the Watch with the workout already running here: one started on
@@ -248,7 +327,7 @@ final class WorkoutController {
         case .logSet(let setId, let reps, let weight): Task { await logSet(setId: setId, reps: reps, weight: weight) }
         case .logCardio(let setId, let distance): Task { await logCardio(setId: setId, watchDistance: distance) }
         case .skipRest: skipRest()
-        case .addRest: adjustRest(by: 30)
+        case .addRest: adjustRest(by: RestStep.seconds)
         case .pause: if isRunning { togglePause() }
         case .resume: if !isRunning { togglePause() }
         case .metrics:
@@ -260,10 +339,12 @@ final class WorkoutController {
     func discard() async {
         WatchWorkoutBridge.shared.discard()
         restEndsAt = nil
-        let hadSession = active != nil
+        guard let session = active else { return }
+        // Remembered before anything is sent: with no signal, the next
+        // reconcile ends it on the server instead of bringing it back.
+        close(Self.completionKey(session))
         clearLocal()
-        guard hadSession else { return }
-        try? await api.sendIgnoringResult("DELETE", "api/session/active")
+        await endOnServer(session)
     }
 
     /// Finishes the workout. Returns the server's result, or nil when it was
@@ -291,6 +372,8 @@ final class WorkoutController {
             health: HealthWorkoutDraft.make(name: session.templateName, start: started, end: completedAt,
                                             activeSeconds: duration, session: session, lookup: exerciseLookup),
             watchKey: watchKey,
+            useMetric: AppModel.useMetricSnapshot,
+            registered: registered,
             watchWorkout: watchWorkout
         )
         enqueue(pending)
@@ -311,6 +394,7 @@ final class WorkoutController {
     }
 
     private func dequeue(_ key: String) {
+        close(key)
         pendingCompletions.removeAll { $0.idempotencyKey == key }
         if pendingCompletions.isEmpty { Storage.remove(Storage.pendingQueueFile) }
         else { Storage.save(pendingCompletions, to: Storage.pendingQueueFile) }
@@ -323,15 +407,15 @@ final class WorkoutController {
         // Servers before 4.1 complete from their stored copy, so bring it up to
         // date first. Best effort: a current server takes the snapshot below,
         // and a 404 here (nothing stored) no longer means anything.
-        _ = try? await pushState(pending.snapshot)
+        if pending.registered != false { _ = try? await pushState(pending.snapshot) }
         do {
             struct Payload: Encodable {
-                let duration: Int; let notes: String; let completedAt: Date; let snapshot: JSONValue
+                let duration: Int; let notes: String; let completedAt: Date; let snapshot: JSONValue; let useMetric: Bool?
             }
             let result: CompletionResult = try await api.send(
                 "POST", "api/session/active/complete",
                 body: Payload(duration: pending.duration, notes: pending.notes, completedAt: pending.completedAt,
-                              snapshot: try Self.snapshotBody(pending.snapshot)),
+                              snapshot: try Self.snapshotBody(pending.snapshot), useMetric: pending.useMetric),
                 headers: ["Idempotency-Key": pending.idempotencyKey])
             dequeue(pending.idempotencyKey)
             completionProblem = nil
@@ -463,8 +547,8 @@ final class WorkoutController {
         guard let end = restEndsAt else { return }
         let next = end.addingTimeInterval(delta)
         if next <= .now { skipRest(); return }
-        restEndsAt = next
         restTotal = max(restTotal + delta, next.timeIntervalSinceNow)
+        restEndsAt = next
         Notifications.scheduleRest(at: next, next: nextSetDescription())
         wakeAfterRest(next)
         refreshLiveActivity()
@@ -652,11 +736,17 @@ final class WorkoutController {
         refreshLiveActivity()
     }
 
-    func removeSet(from exercise: TemplateExercise, setId: String) {
-        guard var session = active else { return }
+    /// Returns what puts it back, for Undo; nil when nothing was removed.
+    @discardableResult
+    func removeSet(from exercise: TemplateExercise, setId: String) -> (() -> Void)? {
+        guard var session = active else { return nil }
         var template = session.template
         guard let ei = template.exercises.firstIndex(where: { $0.id == exercise.id }),
-              template.exercises[ei].sets.count > 1 else { return }
+              template.exercises[ei].sets.count > 1 else { return nil }
+        let key = Self.completionKey(session)
+        let planned = template.exercises[ei].sets.firstIndex { $0.id == setId }.map { ($0, template.exercises[ei].sets[$0]) }
+        let sets = session.performance[exercise.id]?.sets ?? []
+        let performed = sets.firstIndex { $0.setId == setId }.map { ($0, sets[$0]) }
         template.exercises[ei].sets.removeAll { $0.id == setId }
         session.modifiedTemplate = template
         session.performance[exercise.id]?.sets.removeAll { $0.setId == setId }
@@ -664,6 +754,21 @@ final class WorkoutController {
             session.performance[exercise.id]?.totalVolume = Volume.sets(p.sets, perSide: exercise.perSide)
         }
         commit(session)
+        return { [weak self] in
+            // Only its own set goes back: whatever was done since stays.
+            guard let self, var session = self.active, Self.completionKey(session) == key else { return }
+            var template = session.template
+            guard let ei = template.exercises.firstIndex(where: { $0.id == exercise.id }),
+                  !(session.performance[exercise.id]?.sets.contains { $0.setId == setId } ?? false) else { return }
+            if let (i, set) = planned { template.exercises[ei].sets.insert(set, at: min(i, template.exercises[ei].sets.count)) }
+            session.modifiedTemplate = template
+            if let (i, set) = performed, var perf = session.performance[exercise.id] {
+                perf.sets.insert(set, at: min(i, perf.sets.count))
+                perf.totalVolume = Volume.sets(perf.sets, perSide: exercise.perSide)
+                session.performance[exercise.id] = perf
+            }
+            self.commit(session)
+        }
     }
 
     /// Adds a lift mid-workout. With a previous performance it starts from what
@@ -696,15 +801,36 @@ final class WorkoutController {
         commit(session)
     }
 
-    func removeExercise(_ exercise: TemplateExercise) {
-        guard var session = active else { return }
+    /// Returns what puts it back, for Undo; nil when nothing was removed.
+    @discardableResult
+    func removeExercise(_ exercise: TemplateExercise) -> (() -> Void)? {
+        guard var session = active else { return nil }
         var template = session.template
-        guard template.exercises.count > 1 || isAdhoc else { return }
-        template.exercises.removeAll { $0.id == exercise.id }
+        guard template.exercises.count > 1 || isAdhoc,
+              let index = template.exercises.firstIndex(where: { $0.id == exercise.id }) else { return nil }
+        let key = Self.completionKey(session)
+        let removed = template.exercises.remove(at: index)
+        let supersets = template.supersets
+        let performed = session.performance[exercise.id]
         template.normaliseSupersets()
+        let left = template
         session.modifiedTemplate = template
         session.performance[exercise.id] = nil
         commit(session)
+        return { [weak self] in
+            guard let self, var session = self.active, Self.completionKey(session) == key else { return }
+            var template = session.template
+            guard !template.exercises.contains(where: { $0.id == removed.id }) else { return }
+            template.exercises.insert(removed, at: min(index, template.exercises.count))
+            // Its superset comes back too, unless they were rearranged since.
+            if template.exercises.map(\.id).filter({ $0 != removed.id }) == left.exercises.map(\.id), session.template.supersets == left.supersets {
+                template.supersets = supersets
+            }
+            template.normaliseSupersets()
+            session.modifiedTemplate = template
+            session.performance[removed.id] = performed
+            self.commit(session)
+        }
     }
 
     // MARK: Order and supersets
@@ -794,7 +920,7 @@ final class WorkoutController {
         return "\(next.exercise.name) · \(detail)"
     }
 
-    /// Just the numbers of the next set: "135 lbs × 8", "20 min · 3 mi", or nil
+    /// Just the numbers of the next set: "8 × 135 lbs", "20 min · 3 mi", or nil
     /// when there's nothing worth showing (a blank set). A timed set is one with
     /// a duration and no reps; cardio sets carry reps of 0, not nil.
     private func nextSetDetail() -> String? {
@@ -821,11 +947,15 @@ final class WorkoutController {
     func previewAdopt(_ session: ActiveSession) { setActive(session, dirty: false) }
     #endif
 
-    private func setActive(_ session: ActiveSession, dirty: Bool) {
+    private func setActive(_ session: ActiveSession, dirty: Bool, registered: Bool? = nil) {
         var s = session
         seedPerformance(&s)
         active = s
         self.dirty = dirty
+        if let registered, registered != self.registered {
+            self.registered = registered
+            Storage.save(registered, to: Storage.registeredFile)
+        }
         Storage.save(s, to: Storage.activeFile)
         Storage.save(dirty, to: Storage.dirtyFile)
     }
@@ -836,14 +966,29 @@ final class WorkoutController {
         syncTask?.cancel()
         active = nil
         dirty = false
+        registered = true
         restEndsAt = nil
         restWake?.cancel()
         cardioTimer = nil
         syncState = .synced
         Storage.remove(Storage.activeFile)
         Storage.remove(Storage.dirtyFile)
+        Storage.remove(Storage.registeredFile)
         Notifications.cancelRest()
         liveActivity.end()
+    }
+
+    /// Signing out: nothing of this account may stay, on disk or in memory,
+    /// where the next one to sign in would find it.
+    func forgetEverything() {
+        WatchWorkoutBridge.shared.discard()
+        clearLocal()
+        pendingCompletions = []
+        completionProblem = nil
+        closedKeys = []
+        lastResult = nil
+        lastWatchWorkout = nil
+        for file in [Storage.pendingFile, Storage.pendingQueueFile, Storage.closedFile] { Storage.remove(file) }
     }
 
     /// Pushes now and waits for it. Used where the app may be suspended right
@@ -963,19 +1108,40 @@ final class WorkoutController {
             guard !Task.isCancelled, let self, let session = self.active, self.dirty else { return }
             self.syncState = .saving
             do {
-                if let version = try await self.pushState(session) {
-                    guard var current = self.active else { return }
+                var sending = session
+                if !self.registered {
+                    let answer = try await self.register(session)
+                    guard var current = self.active, WorkoutMerge.same(current, session) else { return }
+                    // Servers before 4.3 choose the start themselves.
+                    current.startedAt = answer.startedAt ?? current.startedAt
+                    current.version = answer.version
+                    self.setActive(current, dirty: true, registered: true)
+                    sending = current
+                }
+                if let version = try await self.pushState(sending) {
+                    guard var current = self.active, WorkoutMerge.same(current, sending) else { return }
                     current.version = version
                     // Only clean if nothing changed while the request was in flight.
-                    let unchanged = current.performance == session.performance && current.modifiedTemplate == session.modifiedTemplate
+                    let unchanged = current.performance == sending.performance && current.modifiedTemplate == sending.modifiedTemplate
+                        && current.isTimerActive == sending.isTimerActive
                     self.setActive(current, dirty: !unchanged)
                     if !unchanged { self.scheduleSync() }
                 }
                 self.syncState = .synced
-            } catch APIError.offline {
-                self.syncState = .offline
             } catch {
-                self.syncState = .offline
+                // A newer sync replaced this one; it reports for itself.
+                guard !Task.isCancelled, let current = self.active, WorkoutMerge.same(current, session) else { return }
+                switch error {
+                case RegisterError.another:
+                    self.setActive(current, dirty: true, registered: false)
+                    self.syncState = .phoneOnly
+                case APIError.server(let status, _) where status == 404 && self.registered:
+                    // The server no longer has it. The sets here are unsent, so offer it again.
+                    self.setActive(current, dirty: true, registered: false)
+                    self.syncState = .offline
+                default:
+                    self.syncState = .offline
+                }
             }
         }
     }
@@ -990,8 +1156,10 @@ final class WorkoutController {
             // Another device wrote in between. This phone is the one in the
             // lifter's hand, so its state wins; take the current version and resend.
             syncState = .conflict
-            let envelope: ActiveSessionEnvelope = try await api.get("api/session/active")
+            let envelope: ActiveSessionEnvelope = try await api.getFresh("api/session/active")
             guard let remote = envelope.activeSession else { return nil }
+            // Not a newer copy of this workout but a different one: leave it be.
+            guard WorkoutMerge.same(remote, session) else { throw RegisterError.another }
             var mine = session
             mine.version = remote.version
             return try await pushState(mine, retrying: false)
@@ -1011,6 +1179,7 @@ final class WorkoutController {
             "lastPauseTime": s.lastPauseTime.map { .string(JSONCoding.isoString($0)) } ?? .null,
         ]
         if let modified = s.modifiedTemplate { body["modifiedTemplate"] = try .from(modified) }
+        if let started = s.startedAt { body["startedAt"] = .string(JSONCoding.isoString(started)) }
         if let v = s.version { body["version"] = .number(Double(v)) }
         return .object(body)
     }
@@ -1145,7 +1314,14 @@ final class WorkoutController {
 
 /// Small JSON files in Application Support for the in-progress workout.
 nonisolated enum Storage {
+    /// Set by tests, so they never touch a real workout.
+    nonisolated(unsafe) static var override: URL?
+
     static var directory: URL {
+        if let override {
+            try? FileManager.default.createDirectory(at: override, withIntermediateDirectories: true)
+            return override
+        }
         let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "workout")
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
@@ -1155,6 +1331,9 @@ nonisolated enum Storage {
     static var pendingFile: URL { directory.appending(path: "pending-completion.json") }
     static var pendingQueueFile: URL { directory.appending(path: "pending-completions.json") }
     static var dirtyFile: URL { directory.appending(path: "dirty.json") }
+    static var registeredFile: URL { directory.appending(path: "registered.json") }
+    static var restFile: URL { directory.appending(path: "rest.json") }
+    static var closedFile: URL { directory.appending(path: "closed.json") }
 
     static func save<T: Encodable>(_ value: T, to url: URL) {
         guard let data = try? JSONCoding.encoder.encode(value) else { return }

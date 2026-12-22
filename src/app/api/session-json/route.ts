@@ -17,6 +17,7 @@ import {
   validateWorkoutSession,
 } from '@/utils/workoutJsonUtils';
 import { recomputePerformanceVolume } from '@/lib/volume';
+import { exerciseLookupFor, type ExerciseLookup } from '@/lib/userExerciseLookup';
 import { snapshotNameSql } from '@/lib/sessionName';
 import { WorkoutTemplateData, ExercisePerformance } from '@/types/workout';
 import { grantCompletionRewards } from '@/lib/workout/rewards';
@@ -39,11 +40,10 @@ const ENDPOINT = 'session-json';
  */
 function normalizePerformance(
   performance: Record<string, z.infer<typeof exercisePerformanceSchema>>,
-  templateData?: WorkoutTemplateData | null
+  templateData: WorkoutTemplateData | null | undefined,
+  library: ExerciseLookup
 ): { [exerciseId: string]: ExercisePerformance } {
-  return recomputePerformanceVolume(performance, templateData, {
-    fallbackToLibrary: true,
-  }).performance;
+  return recomputePerformanceVolume(performance, templateData, { library }).performance;
 }
 
 const performedSetSchema = z.object({
@@ -215,7 +215,7 @@ async function createNewSession(userId: string, data: z.infer<typeof createSessi
       return errorResponse('Performance data required for completed session', 400);
     }
 
-    const normalizedPerformance = normalizePerformance(performance, templateData);
+    const normalizedPerformance = normalizePerformance(performance, templateData, await exerciseLookupFor(userId));
     const sessionData = createWorkoutSession(templateData, normalizedPerformance);
     if (!validateWorkoutSession(sessionData)) {
       return errorResponse('Invalid workout session structure', 500);
@@ -326,7 +326,7 @@ async function completeScheduledSession(userId: string, data: z.infer<typeof com
   if (!templateData) {
     return errorResponse('This scheduled session has no workout attached', 409, { scheduledSessionId });
   }
-  const normalizedPerformance = normalizePerformance(performance, templateData);
+  const normalizedPerformance = normalizePerformance(performance, templateData, await exerciseLookupFor(userId));
   const sessionData = createWorkoutSession(templateData, normalizedPerformance);
 
   if (!validateWorkoutSession(sessionData)) {

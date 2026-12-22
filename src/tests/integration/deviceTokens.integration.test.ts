@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { deviceTokens, users } from '@/lib/db/schema';
-import { deviceFromToken, hashToken, issueDeviceToken } from '@/lib/deviceTokens';
+import { IDLE_LIMIT_MS, deviceFromToken, hashToken, issueDeviceToken } from '@/lib/deviceTokens';
 
 const RUN = !!process.env.TEST_DATABASE_URL;
 
@@ -26,6 +26,19 @@ describe.skipIf(!RUN)('device tokens (integration)', () => {
 
     await db.delete(deviceTokens).where(eq(deviceTokens.id, row.id));
     expect(await deviceFromToken(token)).toBeNull();
+  });
+
+  test('a phone unused for six months is signed out; any use keeps it in', async () => {
+    const token = await issueDeviceToken(USER, 'Drawer iPhone');
+    const mine = eq(deviceTokens.tokenHash, hashToken(token));
+    await db.update(deviceTokens).set({ lastUsedAt: new Date(Date.now() - IDLE_LIMIT_MS + 60_000) }).where(mine);
+    expect(await deviceFromToken(token)).not.toBeNull();
+
+    // Let the touch from that call land before ageing it again.
+    await Bun.sleep(200);
+    await db.update(deviceTokens).set({ lastUsedAt: new Date(Date.now() - IDLE_LIMIT_MS - 60_000) }).where(mine);
+    expect(await deviceFromToken(token)).toBeNull();
+    expect(await db.select().from(deviceTokens).where(mine)).toHaveLength(0);
   });
 
   test('tokens go with the account', async () => {

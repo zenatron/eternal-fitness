@@ -64,10 +64,10 @@ struct WorkoutsView: View {
                 let favorites = filtered.filter(\.favorite)
                 let rest = filtered.filter { !$0.favorite }
                 if !favorites.isEmpty {
-                    Section("Favorites") { ForEach(favorites) { row($0) } }
+                    Section { ForEach(favorites) { row($0) } } header: { Text("Favorites").listHeader() }
                 }
                 if !rest.isEmpty {
-                    Section(favorites.isEmpty ? "Your workouts" : "All workouts") { ForEach(rest) { row($0) } }
+                    Section { ForEach(rest) { row($0) } } header: { Text(favorites.isEmpty ? "Your workouts" : "All workouts").listHeader() }
                 }
                 if !searching && !model.templates.isEmpty { startersSection }
             }
@@ -164,7 +164,7 @@ struct WorkoutsView: View {
                 Label(model.gyms.gyms.isEmpty ? "Set up your gym" : "Edit gyms", systemImage: "slider.horizontal.3")
             }
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: Space.xs) {
                 Image(systemName: model.gyms.pickedByLocation ? "location.fill" : "mappin.and.ellipse")
                     .font(.caption.weight(.semibold))
                 Text(model.gyms.current?.name ?? "Set up your gym")
@@ -172,7 +172,7 @@ struct WorkoutsView: View {
                     .lineLimit(1)
                 Image(systemName: "chevron.down").font(.caption2.weight(.bold))
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, Space.s)
             .fixedSize()
         }
         .accessibilityLabel("Gym: \(model.gyms.current?.name ?? "any gym")")
@@ -187,8 +187,8 @@ struct WorkoutsView: View {
     ]
 
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .bottom, spacing: 10) {
+        VStack(alignment: .leading, spacing: Space.m) {
+            HStack(alignment: .bottom, spacing: Space.m) {
                 TextField("What do you feel like training?", text: $ask, axis: .vertical)
                     .font(.title3.weight(.medium))
                     .lineLimit(1...4)
@@ -221,7 +221,7 @@ struct WorkoutsView: View {
                             ask = example
                             build()
                         } label: {
-                            HStack(spacing: 8) {
+                            HStack(spacing: Space.s) {
                                 Image(systemName: "text.quote").font(.caption).foregroundStyle(.tertiary)
                                 Text(example).font(.subheadline).foregroundStyle(.secondary)
                                 Spacer(minLength: 0)
@@ -234,20 +234,20 @@ struct WorkoutsView: View {
                 }
                 .transition(.opacity)
             } else {
-                HStack(spacing: 8) {
+                HStack(spacing: Space.s) {
                     composerButton("Pick muscles", symbol: "figure.arms.open") { pickingMuscles = true }
                     composerButton("From scratch", symbol: "square.and.pencil") { editing = .new }
                 }
                 .transition(.opacity)
             }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, Space.s)
         .animation(.snappy, value: asking)
     }
 
     private func composerButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: Space.s) {
                 Image(systemName: symbol).foregroundStyle(.tint)
                 Text(title)
             }
@@ -255,7 +255,7 @@ struct WorkoutsView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .frame(maxWidth: .infinity, minHeight: 40)
-                .background(Theme.cardRaised, in: .rect(cornerRadius: 12, style: .continuous))
+                .background(Theme.cardRaised, in: .rect(cornerRadius: Radius.control, style: .continuous))
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -282,7 +282,7 @@ struct WorkoutsView: View {
                 .listRowBackground(Theme.card)
             }
         } header: {
-            Text("Built for today")
+            Text("Built for today").listHeader()
         } footer: {
             Text("From what's recovered and what \(model.gyms.current?.name ?? "your gym") has.")
         }
@@ -300,7 +300,7 @@ struct WorkoutsView: View {
                 .listRowBackground(Theme.card)
             }
         } header: {
-            Text(model.templates.isEmpty ? "Start here" : "Starter workouts")
+            Text(model.templates.isEmpty ? "Start here" : "Starter workouts").listHeader()
         } footer: {
             if model.templates.isEmpty {
                 Text("Short, proven sessions with lifts that are easy to learn. Start one as it is, or save it and make it yours.")
@@ -363,9 +363,7 @@ struct WorkoutsView: View {
     }
 
     private func delete(_ t: WorkoutTemplate) async {
-        model.templates.removeAll { $0.id == t.id }
-        try? await model.api.sendIgnoringResult("DELETE", "api/template/\(t.id)")
-        await model.loadTemplates()
+        await model.deleteTemplate(t)
     }
 }
 
@@ -384,9 +382,9 @@ private struct PlanRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Space.m) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.m) {
+                VStack(alignment: .leading, spacing: Space.xs) {
                     Text(plan.name).font(.title3.weight(.semibold))
                     Text("\(plan.subtitle) · \(Format.count(plan.items.count, "exercise")) · about \(plan.minutes) min")
                         .font(.subheadline).foregroundStyle(.secondary)
@@ -401,7 +399,7 @@ private struct PlanRow: View {
             }
             MuscleStrip(load: load, recovery: recovery)
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, Space.s)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
     }
@@ -413,18 +411,18 @@ private struct StarterRow: View {
     let swapped: Int
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
+        HStack(alignment: .top, spacing: Space.l) {
             Image(systemName: starter.symbol)
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(.tint)
                 .frame(width: 44, height: 44)
-                .background(.tint.opacity(0.12), in: .rect(cornerRadius: 12, style: .continuous))
+                .background(.tint.opacity(0.12), in: .rect(cornerRadius: Radius.control, style: .continuous))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(starter.name).font(.body.weight(.semibold))
                 Text(starter.pitch).font(.subheadline).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 6) {
+                HStack(spacing: Space.s) {
                     Text("\(plan.minutes) min · \(Format.count(plan.items.count, "lift"))")
                     if swapped > 0 {
                         Text("·")
@@ -435,10 +433,10 @@ private struct StarterRow: View {
                 .padding(.top, 2)
             }
             Spacer(minLength: 0)
-            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                .padding(.top, 14)
+            RowChevron()
+                .padding(.top, Space.l)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, Space.xs)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
     }
@@ -451,10 +449,10 @@ struct TemplateRow: View {
     var readiness: Double?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: Space.m) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.m) {
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    HStack(spacing: Space.s) {
                         Text(template.name).font(.title3.weight(.semibold))
                         if template.favorite {
                             Image(systemName: "star.fill").font(.caption).foregroundStyle(Theme.award)
@@ -477,7 +475,7 @@ struct TemplateRow: View {
             }
             if !load.isEmpty { MuscleStrip(load: load, recovery: recovery) }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, Space.s)
     }
 }
 
@@ -496,7 +494,7 @@ struct MuscleStrip: View {
 
     var body: some View {
         let parts = parts
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: Space.xs) {
             GeometryReader { geo in
                 let gap: CGFloat = 2
                 let usable = geo.size.width - gap * CGFloat(max(parts.count - 1, 0))

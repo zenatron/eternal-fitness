@@ -43,7 +43,7 @@ struct PlanView: View {
                 .onDelete { plan.items.remove(atOffsets: $0) }
                 .onMove { plan.items.move(fromOffsets: $0, toOffset: $1) }
             } header: {
-                Text("\(Format.count(plan.items.count, "exercise")) · about \(plan.minutes) min")
+                Text("\(Format.count(plan.items.count, "exercise")) · about \(plan.minutes) min").listHeader()
             } footer: {
                 if plan.items.isEmpty {
                     Text("Nothing here fits. Try fewer limits, or another gym.")
@@ -83,8 +83,8 @@ struct PlanView: View {
     // MARK: Header
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: Space.m) {
+            VStack(alignment: .leading, spacing: Space.xs) {
                 TextField("Name", text: $name)
                     .font(.largeTitle.weight(.bold))
                     .submitLabel(.done)
@@ -98,10 +98,10 @@ struct PlanView: View {
             }
 
             if !understood.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: Space.s) {
                     Text("Understood").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     ScrollView(.horizontal) {
-                        HStack(spacing: 6) {
+                        HStack(spacing: Space.s) {
                             ForEach(understood) { u in
                                 FilterChip(title: u.label, symbol: "xmark", on: true, trailingSymbol: true) {
                                     withAnimation(.snappy) {
@@ -112,7 +112,7 @@ struct PlanView: View {
                                 .accessibilityLabel("\(u.label). Remove")
                             }
                         }
-                        .padding(.horizontal, 20)
+                        .padding(.horizontal, Space.l)
                     }
                     .scrollIndicators(.hidden)
                     .scrollClipDisabled()
@@ -121,7 +121,7 @@ struct PlanView: View {
             }
 
             if rebuildable {
-                Wrap(spacing: 8) {
+                Wrap(spacing: Space.s) {
                     Menu {
                         Picker("Length", selection: Binding(get: { plan.request.minutes }, set: { m in var r = plan.request; r.minutes = m; rebuild(r) })) {
                             ForEach([20, 30, 45, 60, 75, 90], id: \.self) { Text("\($0) min").tag($0) }
@@ -153,18 +153,18 @@ struct PlanView: View {
         }
         // The row runs edge to edge so the pill rails can scroll off the
         // screen's edge instead of being cut at the margin.
-        .padding(.horizontal, 20)
+        .padding(.horizontal, Space.l)
     }
 
     private func menuLabel(_ title: String, _ symbol: String) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Space.xs) {
             Image(systemName: symbol).font(.caption.weight(.semibold))
             Text(title).font(.subheadline.weight(.medium))
             Image(systemName: "chevron.down").font(.caption2.weight(.bold)).foregroundStyle(.secondary)
         }
         .lineLimit(1)
         .fixedSize()
-        .padding(.horizontal, 12)
+        .padding(.horizontal, Space.m)
         .frame(minHeight: 36)
         .foregroundStyle(Color(.label))
         .background(Theme.card, in: .capsule)
@@ -184,10 +184,10 @@ struct PlanView: View {
     // MARK: Rows
 
     private func row(_ item: Plan.Item, number: Int) -> some View {
-        HStack(alignment: .center, spacing: 14) {
+        HStack(alignment: .center, spacing: Space.l) {
             Text("\(number)")
                 .font(.figure(.title2))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
                 .monospacedDigit()
                 .frame(width: 24)
             VStack(alignment: .leading, spacing: 3) {
@@ -196,7 +196,7 @@ struct PlanView: View {
                 Text(prescription(item))
                     .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
                 Text((item.exercise.muscles.prefix(2) + item.exercise.equipment.prefix(1)).joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.tertiary)
+                    .font(.caption).foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
@@ -228,16 +228,15 @@ struct PlanView: View {
     // MARK: Actions
 
     private var actions: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Space.m) {
             Button {
                 Task { await save() }
             } label: {
                 Label(saved ? "Saved" : "Save", systemImage: saved ? "checkmark" : "tray.and.arrow.down")
-                    .font(.body.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.capsule)
+            .secondaryAction()
+            .controlSize(.large)
             .disabled(busy || saved || plan.items.isEmpty)
             .frame(maxWidth: 130)
 
@@ -245,16 +244,13 @@ struct PlanView: View {
                 Task { await start() }
             } label: {
                 Label("Start workout", systemImage: "play.fill")
-                    .font(.body.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 50)
             }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
+            .primaryAction()
             .disabled(busy || plan.items.isEmpty || model.workout.active != nil)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 10)
-        .padding(.bottom, 6)
+        .padding(.horizontal, Space.l)
+        .padding(.top, Space.m)
+        .padding(.bottom, Space.s)
         .background(alignment: .top) {
             Rectangle().fill(Theme.background).ignoresSafeArea()
                 .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.3)], startPoint: .top, endPoint: .bottom))
@@ -321,19 +317,19 @@ struct MusclePlanView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: Space.l) {
                 Text("Tap the muscles you want to work. They light up the way they will after.")
                     .font(.subheadline).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
                 MuscleMap(selection: $muscles)
                     .frame(height: 300)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, Space.s)
 
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: Space.s) {
                     Text("Or a classic split").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                     ScrollView(.horizontal) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: Space.s) {
                             ForEach([WorkoutBuilder.Split.push, .pull, .legs, .upper, .lower, .fullBody, .arms, .core], id: \.self) { split in
                                 let on = Set(muscles) == Set(split.regions)
                                 FilterChip(title: split.name, symbol: on ? "checkmark" : "plus", on: on) {
@@ -341,14 +337,14 @@ struct MusclePlanView: View {
                                 }
                             }
                         }
-                        .padding(.horizontal, 20)
+                        .padding(.horizontal, Space.l)
                     }
                     .scrollIndicators(.hidden)
                     .scrollClipDisabled()
                     .padding(.horizontal, -20)
                 }
 
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: Space.s) {
                     Text("Time you have").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                     Picker("Time", selection: $minutes) {
                         ForEach([20, 30, 45, 60, 90], id: \.self) { Text("\($0) min").tag($0) }
@@ -356,8 +352,8 @@ struct MusclePlanView: View {
                     .pickerStyle(.segmented)
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 24)
+            .padding(.horizontal, Space.l)
+            .padding(.bottom, Space.xl)
         }
         .background(Theme.background)
         .navigationTitle(muscles.isEmpty ? "Pick muscles" : WorkoutBuilder.name(for: muscles))
@@ -367,14 +363,11 @@ struct MusclePlanView: View {
                 plan = model.builder.build(PlanRequest(regions: muscles, minutes: minutes, level: model.planLevel))
             } label: {
                 Text(muscles.isEmpty ? "Pick at least one muscle" : "Build workout")
-                    .font(.body.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 50)
             }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
+            .primaryAction()
             .disabled(muscles.isEmpty)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 8)
+            .padding(.horizontal, Space.l)
+            .padding(.vertical, Space.s)
         }
         .navigationDestination(item: $plan) { plan in
             PlanView(plan: plan, openWorkout: openWorkout)

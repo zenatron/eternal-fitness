@@ -31,6 +31,31 @@ enum Theme {
     static let danger = adaptive(light: 0xB91C1C, dark: 0xF87171)
 }
 
+/// The corner radii. Three, so nested shapes read as one family: a card, a
+/// control or tile inside it, and a chip or small mark inside that.
+nonisolated enum Radius {
+    static let card: CGFloat = 22
+    static let control: CGFloat = 14
+    static let chip: CGFloat = 8
+}
+
+/// The spacing steps. Space inside a group is always smaller than the space
+/// between groups.
+nonisolated enum Space {
+    /// A label and the figure it belongs to.
+    static let xs: CGFloat = 4
+    /// Lines of one thought.
+    static let s: CGFloat = 8
+    /// Items in a row.
+    static let m: CGFloat = 12
+    /// Card padding, and between cards.
+    static let l: CGFloat = 16
+    /// Between groups inside a card.
+    static let xl: CGFloat = 24
+    /// Around something standing alone.
+    static let xxl: CGFloat = 32
+}
+
 /// The five accent themes the web offers (src/types/theme.ts), synced through
 /// `users.accent_theme` so a choice follows the person across devices.
 enum AccentTheme: String, CaseIterable, Identifiable {
@@ -141,20 +166,20 @@ extension UIColor {
 // MARK: - Shared view pieces
 
 struct Card<Content: View>: View {
-    var padding: CGFloat = 16
+    var padding: CGFloat = Space.l
     @ViewBuilder var content: Content
 
     var body: some View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(padding)
-            .background(Theme.card, in: .rect(cornerRadius: 22, style: .continuous))
+            .background(Theme.card, in: .rect(cornerRadius: Radius.card, style: .continuous))
     }
 }
 
+/// What a card holds, in its top line.
 struct SectionLabel: View {
     let text: String
-    var trailing: AnyView? = nil
 
     init(_ text: String) { self.text = text }
 
@@ -269,7 +294,7 @@ struct LoadFailed: View {
             Text(error.localizedDescription)
         } actions: {
             Button("Try again") { Task { await retry() } }
-                .buttonStyle(.bordered)
+                .secondaryAction()
         }
     }
 

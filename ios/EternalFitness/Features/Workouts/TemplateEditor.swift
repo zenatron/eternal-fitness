@@ -141,7 +141,7 @@ struct TemplateEditor: View {
         NavigationStack {
             List {
                 Section {
-                    VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: Space.m) {
                         TextField("Workout name", text: $name)
                             .font(.title2.weight(.bold))
                             .submitLabel(.done)
@@ -149,7 +149,7 @@ struct TemplateEditor: View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .lineLimit(1...4)
-                        HStack(spacing: 8) {
+                        HStack(spacing: Space.s) {
                             chipMenu(workoutType.capitalized, selection: $workoutType, options: Self.types)
                             chipMenu(difficulty.capitalized, selection: $difficulty, options: Self.difficulties)
                         }
@@ -157,7 +157,7 @@ struct TemplateEditor: View {
                             Text(summary).font(.caption).foregroundStyle(.secondary).monospacedDigit()
                         }
                     }
-                    .padding(.vertical, 6)
+                    .padding(.vertical, Space.s)
                     .listRowBackground(Theme.card)
                 }
 
@@ -223,7 +223,7 @@ struct TemplateEditor: View {
         let item = ex.wrappedValue
         Section {
             // Column labels sit inside the card so they line up with the cells below.
-            HStack(spacing: 10) {
+            HStack(spacing: Space.m) {
                 Text("SET").frame(width: 34)
                 Text(item.cardio ? "TIME (MIN)" : "WEIGHT (\(Format.unit(model.useMetric).uppercased()))").frame(maxWidth: .infinity)
                 Text(item.cardio ? "DISTANCE (\(model.useMetric ? "KM" : "MI"))" : "REPS").frame(maxWidth: .infinity)
@@ -256,7 +256,7 @@ struct TemplateEditor: View {
                 } label: {
                     Label("Add set", systemImage: "plus")
                         .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .padding(.horizontal, Space.m).padding(.vertical, Space.s)
                         .background(Theme.cardRaised, in: .capsule)
                 }
                 .buttonStyle(.plain)
@@ -288,7 +288,7 @@ struct TemplateEditor: View {
                         .foregroundStyle(.tint)
                         .accessibilityLabel("Superset \(mark)")
                 }
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(item.name).font(.title3.weight(.bold)).foregroundStyle(Color(.label))
                     let sub = [item.subtitle, item.perSide ? "weight per side" : ""].filter { !$0.isEmpty }.joined(separator: " · ")
                     if !sub.isEmpty { Text(sub).font(.caption).foregroundStyle(Color(.secondaryLabel)) }
@@ -345,14 +345,14 @@ struct TemplateEditor: View {
                 ForEach(options, id: \.self) { Text($0.capitalized).tag($0) }
             }
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: Space.xs) {
                 Text(label)
                 Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
             }
             .font(.subheadline.weight(.medium))
             .lineLimit(1)
             .fixedSize()
-            .padding(.horizontal, 10).padding(.vertical, 6)
+            .padding(.horizontal, Space.m).padding(.vertical, Space.s)
             .background(Theme.cardRaised, in: .capsule)
         }
         .foregroundStyle(.primary)
@@ -470,7 +470,7 @@ struct SetGridRow: View {
     var focus: FocusState<Bool>.Binding
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Space.m) {
             Menu {
                 Picker("Kind", selection: $set.type) {
                     ForEach(TemplateDraft.kinds, id: \.tag) { Text($0.name).tag($0.tag) }
@@ -481,7 +481,7 @@ struct SetGridRow: View {
                     .foregroundStyle(set.type == "standard" ? AnyShapeStyle(.primary) : AnyShapeStyle(.tint))
                     .frame(width: 34, height: 40)
                     .background(set.type == "standard" ? AnyShapeStyle(.clear) : AnyShapeStyle(.tint.opacity(0.14)),
-                                in: .rect(cornerRadius: 10, style: .continuous))
+                                in: .rect(cornerRadius: Radius.control, style: .continuous))
             }
             .accessibilityLabel("Set \(number), \(TemplateDraft.kinds.first { $0.tag == set.type }?.name ?? "Working")")
             .accessibilityHint("Change set type")
@@ -535,9 +535,9 @@ struct NumberCell: View {
             nudge(1)
         }
         .frame(minHeight: 44)
-        .background(Theme.cardRaised, in: .rect(cornerRadius: 12, style: .continuous))
+        .background(Theme.cardRaised, in: .rect(cornerRadius: Radius.control, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
                 .strokeBorder(.tint, lineWidth: mine || wheel ? 1.5 : 0)
         }
         .sensoryFeedback(.increase, trigger: ups)

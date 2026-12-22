@@ -109,8 +109,21 @@ nonisolated struct Gym: Codable, Hashable, Identifiable, Sendable {
     ]
 }
 
-/// The gyms, which one is in use, and favourite exercises. Kept on this
-/// device: they are about where this phone is, and nothing else needs them.
+/// What the account keeps of `GymStore`: everything but where the gyms are
+/// and which one is in use, which are about this phone.
+nonisolated struct TrainingSetup: Codable, Hashable, Sendable {
+    struct Place: Codable, Hashable, Sendable {
+        var id: UUID
+        var name: String
+        /// `EquipmentKind` names; one this version doesn't know is ignored.
+        var equipment: [String]
+    }
+    var gyms: [Place]
+    var favoriteExercises: [String]
+}
+
+/// The gyms, which one is in use, and favourite exercises. They work from this
+/// phone alone; `sync` keeps the account's copy in step, so a new phone has them.
 @Observable
 final class GymStore {
     private(set) var gyms: [Gym]
@@ -123,8 +136,17 @@ final class GymStore {
     private static let gymsKey = "gyms.v1"
     private static let currentKey = "gyms.current"
     private static let favoritesKey = "exerciseFavorites.v1"
+    /// Set until the account has the last change made here.
+    private static let unsentKey = "gyms.unsent"
+    /// Whose gyms these are, once they've been synced.
+    private static let ownerKey = "gyms.owner"
+
+    private let defaults: UserDefaults
+    /// Sends a change soon after it's made; set once signed in.
+    @ObservationIgnored var changed: (() -> Void)?
 
     init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         gyms = defaults.data(forKey: Self.gymsKey).flatMap { try? JSONDecoder().decode([Gym].self, from: $0) } ?? []
         currentId = defaults.string(forKey: Self.currentKey).flatMap(UUID.init(uuidString:))
         favoriteExercises = Set(defaults.stringArray(forKey: Self.favoritesKey) ?? [])
@@ -140,7 +162,7 @@ final class GymStore {
     func select(_ gym: Gym?) {
         currentId = gym?.id
         pickedByLocation = false
-        UserDefaults.standard.set(gym?.id.uuidString, forKey: Self.currentKey)
+        defaults.set(gym?.id.uuidString, forKey: Self.currentKey)
     }
 
     func save(_ gym: Gym) {
@@ -159,7 +181,61 @@ final class GymStore {
 
     func toggleFavorite(_ key: String) {
         if favoriteExercises.contains(key) { favoriteExercises.remove(key) } else { favoriteExercises.insert(key) }
-        UserDefaults.standard.set(Array(favoriteExercises).sorted(), forKey: Self.favoritesKey)
+        persist()
+    }
+
+    /// What the account should hold for this phone's gyms.
+    var setup: TrainingSetup {
+        TrainingSetup(gyms: gyms.map { .init(id: $0.id, name: $0.name, equipment: $0.equipment.map(\.rawValue).sorted()) },
+                      favoriteExercises: favoriteExercises.sorted())
+    }
+
+    /// Brings this phone and `userId`'s account together. Returns what to send,
+    /// nil when the account is already right; call `sent` once it has it.
+    ///
+    /// The first time, both sides are kept: gyms set up before syncing existed
+    /// mustn't vanish. After that a change made here wins, and otherwise the
+    /// account does. Pins stay on the phone that made them.
+    func merge(_ remote: TrainingSetup?, userId: String) -> TrainingSetup? {
+        let owner = defaults.string(forKey: Self.ownerKey)
+        if let owner, owner != userId {
+            // Someone else signed in on this phone.
+            gyms = []; favoriteExercises = []; currentId = nil; pickedByLocation = false
+            defaults.set(false, forKey: Self.unsentKey)
+        }
+        let unsent = defaults.bool(forKey: Self.unsentKey)
+        defaults.set(userId, forKey: Self.ownerKey)
+        var added = false
+        if let remote, owner != userId || !unsent {
+            let here = Dictionary(gyms.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            var merged = remote.gyms.map { place in
+                Gym(id: place.id, name: place.name, equipment: Set(place.equipment.compactMap(EquipmentKind.init(rawValue:))),
+                    latitude: here[place.id]?.latitude, longitude: here[place.id]?.longitude)
+            }
+            var favorites = Set(remote.favoriteExercises)
+            if owner == nil {
+                merged += gyms.filter { g in !merged.contains { $0.id == g.id } }
+                favorites.formUnion(favoriteExercises)
+                added = merged.count > remote.gyms.count || favorites.count > remote.favoriteExercises.count
+            }
+            gyms = merged
+            favoriteExercises = favorites
+            if !gyms.contains(where: { $0.id == currentId }) { currentId = gyms.first?.id }
+        }
+        store()
+        let mine = setup
+        let send = switch (remote, owner) {
+        case (nil, _): !mine.gyms.isEmpty || !mine.favoriteExercises.isEmpty
+        case (_, nil): added
+        default: owner == userId && unsent
+        }
+        defaults.set(send, forKey: Self.unsentKey)
+        return send ? mine : nil
+    }
+
+    /// The account has `setup`; anything changed since is still to send.
+    func sent(_ setup: TrainingSetup) {
+        if setup == self.setup { defaults.set(false, forKey: Self.unsentKey) }
     }
 
     /// Picks the pinned gym within 250 m, if there is one. Called with a
@@ -171,12 +247,19 @@ final class GymStore {
         guard let near, near.id != currentId || !pickedByLocation else { return }
         currentId = near.id
         pickedByLocation = true
-        UserDefaults.standard.set(near.id.uuidString, forKey: Self.currentKey)
+        defaults.set(near.id.uuidString, forKey: Self.currentKey)
     }
 
     private func persist() {
-        UserDefaults.standard.set(try? JSONEncoder().encode(gyms), forKey: Self.gymsKey)
-        UserDefaults.standard.set(currentId?.uuidString, forKey: Self.currentKey)
+        store()
+        defaults.set(true, forKey: Self.unsentKey)
+        changed?()
+    }
+
+    private func store() {
+        defaults.set(favoriteExercises.sorted(), forKey: Self.favoritesKey)
+        defaults.set(try? JSONEncoder().encode(gyms), forKey: Self.gymsKey)
+        defaults.set(currentId?.uuidString, forKey: Self.currentKey)
     }
 }
 

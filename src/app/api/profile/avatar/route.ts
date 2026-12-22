@@ -104,7 +104,7 @@ export async function GET() {
       .from(users)
       .where(eq(users.id, userId));
 
-    if (!row?.avatarData) return new NextResponse(null, { status: 404 });
+    if (!row?.avatarData) return errorResponse('No picture', 404);
 
     const base64 = row.avatarData.split(',')[1] ?? '';
     const bytes = Buffer.from(base64, 'base64');

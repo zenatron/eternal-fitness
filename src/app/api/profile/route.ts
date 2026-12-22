@@ -7,6 +7,9 @@ import { deleteUserById } from '@/utils/userDeletion';
 import { ACCENT_THEME_IDS } from '@/types/theme';
 import { resolveTimeZone } from '@/utils/datetime';
 import { errorResponse, successResponse } from '@/lib/api/response';
+import { WorkoutInProgressError, convertUserUnits } from '@/lib/workout/convertUnits';
+
+const FINISH_FIRST = 'Finish or discard your workout first, then change units.';
 
 const profileSchema = z.object({
   name: z.string().trim().min(1, { message: 'Name is required' }).max(80),
@@ -28,7 +31,13 @@ const profileSchema = z.object({
  */
 const preferencesSchema = z.object({
   accentTheme: z.enum(ACCENT_THEME_IDS).optional(),
+  /**
+   * Changing the unit converts every stored weight with it. `convert: false`
+   * only changes the label, for someone whose numbers were already in the
+   * other unit.
+   */
   useMetric: z.boolean().optional(),
+  convert: z.boolean().optional(),
   /**
    * IANA zone name from the browser. Length-capped here and validated for real
    * by `resolveTimeZone` below — the value is client-supplied and ends up
@@ -81,8 +90,10 @@ export async function GET() {
      * profile load rather than being frozen at first sign-in. Only written when
      * it actually differs, to avoid a write on every request.
      */
+    // Only a cookie session carries the claim. The app's token doesn't, and
+    // reading that as "no picture" erased the web one on every app launch.
     const claimPicture = session?.user?.image ?? null;
-    if (claimPicture !== dbUser.image) {
+    if (session?.user && claimPicture !== dbUser.image) {
       await db.update(users).set({ image: claimPicture }).where(eq(users.id, userId));
       dbUser.image = claimPicture;
     }
@@ -165,6 +176,18 @@ export async function PUT(request: Request) {
     }
 
     const data = validationResult.data;
+
+    // The form sends weight, goal and height already in the new unit; the
+    // training history behind them still has to follow.
+    if (data.useMetric !== undefined) {
+      const toMetric = data.useMetric;
+      try {
+        await db.transaction((tx) => convertUserUnits(tx, userId, toMetric, { body: false }));
+      } catch (error) {
+        if (error instanceof WorkoutInProgressError) return errorResponse(FINISH_FIRST, 409);
+        throw error;
+      }
+    }
 
     const [existing] = await db
       .select({
@@ -268,9 +291,14 @@ export async function PATCH(request: Request) {
       return errorResponse('Invalid preferences', 400, parsed.error.flatten());
     }
 
+    const { useMetric, convert = true } = parsed.data;
+    if (useMetric !== undefined && convert) {
+      await db.transaction((tx) => convertUserUnits(tx, userId, useMetric));
+    }
+
     const updates = {
       ...(parsed.data.accentTheme !== undefined && { accentTheme: parsed.data.accentTheme }),
-      ...(parsed.data.useMetric !== undefined && { useMetric: parsed.data.useMetric }),
+      ...(useMetric !== undefined && { useMetric }),
       ...(parsed.data.timeZone !== undefined && {
         timeZone: resolveTimeZone(parsed.data.timeZone),
       }),
@@ -296,6 +324,7 @@ export async function PATCH(request: Request) {
 
     return successResponse(updated);
   } catch (error) {
+    if (error instanceof WorkoutInProgressError) return errorResponse(FINISH_FIRST, 409);
     return errorResponse('Failed to update preferences', 500, error);
   }
 }
