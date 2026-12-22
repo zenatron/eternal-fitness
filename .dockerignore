@@ -13,3 +13,7 @@ node_modules
 graphify-out
 tsconfig.tsbuildinfo
 gui-test-screenshots
+# Not part of the server: the iOS app and its build output, agent worktrees, CI.
+ios
+.claude
+.github

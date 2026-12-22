@@ -24,9 +24,7 @@ ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 
 RUN groupadd -r -g 1001 nodejs && \
-    useradd -r -u 1001 -g nodejs nextjs && \
-    apt-get update -qq && apt-get install -y -qq curl && \
-    rm -rf /var/lib/apt/lists/*
+    useradd -r -u 1001 -g nodejs nextjs
 
 COPY --from=builder /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
@@ -56,8 +54,9 @@ ENV HOSTNAME=0.0.0.0
 
 # /api/health runs SELECT 1 and is exempt from auth and rate limiting. It used
 # to probe /api/auth/check, whose shared rate limit anyone could exhaust —
-# turning the probe into a 429 and the container "unhealthy".
+# turning the probe into a 429 and the container "unhealthy". Bun does the
+# request, so the image needs no apt packages and no Debian mirror to build.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-  CMD curl -fsS http://localhost:3000/api/health || exit 1
+  CMD ["bun", "-e", "const r = await fetch('http://127.0.0.1:3000/api/health').catch(() => null); process.exit(r?.ok ? 0 : 1)"]
 
 ENTRYPOINT ["sh", "./scripts/entrypoint.sh"]
